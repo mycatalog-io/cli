@@ -1,0 +1,12 @@
+{
+  "name": "@mycatalog/cli",
+  "version": "0.1.0",
+  "description": "MyCatalog theme developer CLI",
+  "type": "module",
+  "bin": { "mycatalog": "dist/bin.js" },
+  "files": ["dist", "README.md", "LICENSE"],
+  "engines": { "node": ">=22" },
+  "publishConfig": { "access": "public", "provenance": true },
+  "scripts": { "build": "tsc", "typecheck": "tsc --noEmit", "test": "npm run build && node --test" },
+  "devDependencies": { "@types/node": "20.19.33", "typescript": "5.9.3" }
+}

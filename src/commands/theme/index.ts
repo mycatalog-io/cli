@@ -1,0 +1,295 @@
+import { constants } from "node:fs";
+import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { createInterface } from "node:readline/promises";
+import { stdin, stdout } from "node:process";
+import { Api } from "../../core/api.js";
+import { loadConfig } from "../../core/config.js";
+import { assertSafeTarget, DIRS, ignored, safeRelative, validateUpload } from "../../core/paths.js";
+import { clean, print } from "../../core/output.js";
+
+const API = "/api/developer/themes";
+const FORBIDDEN = /<(?:script|form|input)\b|\bon\w+\s*=|\bstyle\s*=/i;
+
+type LocalFile = { path: string; bytes: Buffer };
+
+async function projectFiles(root = process.cwd()): Promise<LocalFile[]> {
+  const patterns: string[] = [];
+  for (const file of [".gitignore", ".mycatalogignore"]) {
+    try {
+      patterns.push(...(await readFile(join(root, file), "utf8")).split(/\r?\n/));
+    } catch {
+      // Ignore files are optional.
+    }
+  }
+
+  const files: LocalFile[] = [];
+  for (const directory of DIRS) {
+    for (const entry of await readdir(join(root, directory), { withFileTypes: true }).catch(() => [])) {
+      const path = `${directory}/${entry.name}`;
+      if (!entry.isFile() || ignored(path, patterns)) {
+        continue;
+      }
+      const safe = safeRelative(path);
+      const bytes = await readFile(join(root, safe));
+      validateUpload(safe, bytes.length);
+      files.push({ path: safe, bytes });
+    }
+  }
+  return files;
+}
+
+function requireIds(config: Awaited<ReturnType<typeof loadConfig>>) {
+  if (!config.themeId || !config.versionId) {
+    throw new Error("Set themeId and versionId in mycatalog.json");
+  }
+  return { themeId: config.themeId, versionId: config.versionId };
+}
+
+function versionPath(themeId: string, versionId: string): string {
+  return `${API}/${encodeURIComponent(themeId)}/versions/${encodeURIComponent(versionId)}`;
+}
+
+/** Create a minimal theme folder and identifier-only project configuration. */
+export async function init(directory = "."): Promise<void> {
+  const root = resolve(directory);
+  for (const folder of DIRS) {
+    await mkdir(join(root, folder), { recursive: true });
+  }
+  await writeFile(
+    join(root, "sections/example.liquid"),
+    `<section><h2>{{ section.settings.heading }}</h2></section>\n{% schema %}\n` +
+      `{"name":"Example","settings":[{"id":"heading","type":"text","label":"Heading","default":"Hello"}]}\n{% endschema %}\n`,
+  );
+  await writeFile(join(root, "locales/en.default.json"), '{"general":{"hello":"Hello"}}\n');
+  await writeFile(join(root, "mycatalog.json"), '{\n  "themeId": "",\n  "versionId": "",\n  "storeId": ""\n}\n');
+  await writeFile(join(root, ".mycatalogignore"), "# files not uploaded\n");
+  console.log(`Initialized theme in ${clean(root)}`);
+}
+
+/** Check required folders, JSON, forbidden markup, animation prefixes, and byte limits locally. */
+export async function check(): Promise<void> {
+  const errors: string[] = [];
+  for (const directory of DIRS) {
+    try {
+      if (!(await stat(directory)).isDirectory()) {
+        errors.push(`Missing folder ${directory}/`);
+      }
+    } catch {
+      errors.push(`Missing folder ${directory}/`);
+    }
+  }
+
+  for (const file of await projectFiles()) {
+    const text = file.bytes.toString("utf8");
+    if (file.path.endsWith(".json")) {
+      try {
+        JSON.parse(text);
+      } catch {
+        errors.push(`${file.path}: invalid JSON`);
+      }
+    }
+    if (FORBIDDEN.test(text)) {
+      errors.push(`${file.path}: forbidden markup`);
+    }
+    if (file.path.endsWith(".css") && /@keyframes\s+(?!theme-)[\w-]+/i.test(text)) {
+      errors.push(`${file.path}: @keyframes names must start with theme-`);
+    }
+  }
+  if (errors.length) {
+    throw new Error(errors.join("\n"));
+  }
+  console.log("Theme checks passed.");
+}
+
+async function confirmPush(): Promise<boolean> {
+  if (!stdin.isTTY || !stdout.isTTY) {
+    return false;
+  }
+  const readline = createInterface({ input: stdin, output: stdout });
+  try {
+    return /^y(es)?$/i.test((await readline.question("Continue? [y/N] ")).trim());
+  } finally {
+    readline.close();
+  }
+}
+
+/** Upload validated theme files to a draft version after showing the full upload summary. */
+export async function push(version?: string, yes = false): Promise<void> {
+  const ids = requireIds(await loadConfig());
+  const api = await Api.fromStore();
+  const files = await projectFiles();
+  const selectedVersion = version || ids.versionId;
+  console.log(`Uploading ${files.length} files to theme ${ids.themeId}, version ${selectedVersion}:\n` +
+    files.map((file) => `  ${file.path} (${file.bytes.length} bytes)`).join("\n"));
+  if (!yes && !await confirmPush()) {
+    return;
+  }
+
+  const base = versionPath(ids.themeId, selectedVersion);
+  for (const file of files) {
+    if (file.path.startsWith("sections/")) {
+      await pushSection(api, base, file, files);
+    } else if (file.path.startsWith("snippets/")) {
+      await api.request(`${base}/snippets`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name: file.path.slice("snippets/".length).replace(/\.liquid$/, ""),
+          source: file.bytes.toString("utf8"),
+        }),
+      });
+    } else if (file.path.startsWith("assets/")) {
+      const form = new FormData();
+      form.set("file", new Blob([new Uint8Array(file.bytes)]), file.path.slice("assets/".length));
+      await api.request(`${base}/assets`, { method: "POST", body: form });
+    }
+  }
+  console.log(`Uploaded ${files.length} files.`);
+}
+
+async function pushSection(api: Api, base: string, file: LocalFile, files: LocalFile[]): Promise<void> {
+  const name = file.path.slice("sections/".length);
+  if (!name.endsWith(".liquid")) {
+    return;
+  }
+  const source = file.bytes.toString("utf8");
+  const schemaMatch = /{%[-]?\s*schema\s*[-]?%}([\s\S]*?){%[-]?\s*endschema\s*[-]?%}/.exec(source);
+  let template = source;
+  let schema: unknown;
+  if (schemaMatch) {
+    template = (source.slice(0, schemaMatch.index) + source.slice(schemaMatch.index + schemaMatch[0].length)).trim() + "\n";
+    schema = JSON.parse(schemaMatch[1]);
+  } else {
+    const sidecar = files.find((candidate) => candidate.path === `sections/${name.replace(/\.liquid$/, ".schema.json")}`);
+    if (!sidecar) {
+      throw new Error(`Missing schema for sections/${name}`);
+    }
+    schema = JSON.parse(sidecar.bytes.toString("utf8"));
+  }
+  const cssFile = files.find((candidate) => candidate.path === `sections/${name.replace(/\.liquid$/, ".css")}`);
+  await api.request(`${base}/sections/${encodeURIComponent(name.replace(/\.liquid$/, ""))}`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ template, schema, css: cssFile?.bytes.toString("utf8") ?? null }),
+  });
+}
+
+/** List themes returned by the developer API. */
+export async function list(): Promise<void> {
+  print(await (await Api.fromStore()).request(API));
+}
+
+/** Pull safe theme section files and preserve local edits unless --force is supplied. */
+export async function pull(version?: string, force = false): Promise<void> {
+  const ids = requireIds(await loadConfig());
+  const api = await Api.fromStore();
+  const selectedVersion = version || ids.versionId;
+  const base = versionPath(ids.themeId, selectedVersion);
+  const root = process.cwd();
+  const response = await api.request(`${base}/sections`);
+  for (const section of response.sections || []) {
+    const path = `sections/${section.handle}.liquid`;
+    const target = await assertSafeTarget(root, path);
+    const data = await api.request(`${base}/sections/${encodeURIComponent(section.handle)}`);
+    const stored = data.section;
+    let content = stored?.template || "";
+    if (stored?.schema) {
+      content += `\n{% schema %}\n${JSON.stringify(stored.schema, null, 2)}\n{% endschema %}\n`;
+    }
+    await writePulledFile(root, path, content, force);
+    if (stored?.css) {
+      await writePulledFile(root, `sections/${section.handle}.css`, stored.css, force);
+    }
+  }
+
+  const snippetList = await api.request(`${base}/snippets`);
+  for (const snippet of snippetList.snippets || []) {
+    const result = await api.request(`${base}/snippets?name=${encodeURIComponent(snippet.name)}`);
+    await writePulledFile(root, `snippets/${snippet.name}.liquid`, result.source, force);
+  }
+
+  const assetList = await api.request(`${base}/assets`);
+  for (const asset of assetList.assets || []) {
+    if (assetList.base) {
+      await assertSafeTarget(root, `assets/${asset.name}`);
+      const response = await fetch(`${assetList.base}/${encodeURIComponent(asset.name)}`,
+        { signal: AbortSignal.timeout(30_000) });
+      if (!response.ok) {
+        throw new Error(`Could not download asset ${asset.name} (${response.status})`);
+      }
+      const bytes = Buffer.from(await response.arrayBuffer());
+      if (bytes.length > 2 * 1024 * 1024) throw new Error(`Asset ${asset.name} is over 2 MB`);
+      await writePulledFile(root, `assets/${asset.name}`, bytes, force);
+    }
+  }
+}
+
+async function writePulledFile(root: string, path: string, contents: string | Buffer, force: boolean): Promise<void> {
+  const target = await assertSafeTarget(root, path);
+  try {
+    const local = await readFile(target);
+    if (!force && !local.equals(Buffer.isBuffer(contents) ? contents : Buffer.from(contents))) {
+      throw new Error(`Refusing to overwrite changed ${path}; use --force`);
+    }
+    if (!force) {
+      return;
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw error;
+    }
+  }
+  // O_NOFOLLOW: refuse a symlink swapped in after assertSafeTarget.
+  await writeFile(target, contents, {
+    flag: constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW,
+    mode: 0o644,
+  });
+}
+
+/** Print a preview URL for the configured draft and an explicitly selected owned store. */
+export async function preview(store?: string): Promise<void> {
+  const config = await loadConfig();
+  const ids = requireIds(config);
+  const storeId = store || config.storeId;
+  if (!storeId) {
+    throw new Error("Provide --store or set storeId in mycatalog.json");
+  }
+  const response = await (await Api.fromStore()).request(
+    `${versionPath(ids.themeId, ids.versionId)}/preview`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ storeId }),
+    },
+  );
+  if (typeof response.url !== "string") {
+    throw new Error("Preview response did not include a URL");
+  }
+  console.log(clean(response.url));
+}
+
+/** Push once and debounce subsequent file changes into draft uploads. */
+export async function dev(store?: string): Promise<void> {
+  await push(undefined, true);
+  await preview(store);
+  const { watch } = await import("node:fs");
+  let timer: NodeJS.Timeout | undefined;
+  watch(process.cwd(), { recursive: true }, (_event, name) => {
+    if (!name) {
+      return;
+    }
+    try {
+      safeRelative(String(name));
+    } catch {
+      return;
+    }
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      void push(undefined, true).catch((error: unknown) => {
+        console.error(clean(error instanceof Error ? error.message : error));
+      });
+    }, 400);
+  });
+  console.log("Watching theme files. Press Ctrl+C to stop.");
+}

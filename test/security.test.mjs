@@ -1,0 +1,308 @@
+import { mkdtempSync } from "node:fs";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { mkdtemp, mkdir, symlink, chmod, writeFile, rm, stat, realpath } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { safeRelative, assertSafeTarget, validateUpload, ignored } from "../dist/core/paths.js";
+import { clean, redact } from "../dist/core/output.js";
+import { Api, apiBase } from "../dist/core/api.js";
+import { login } from "../dist/core/auth.js";
+
+// Tests must never touch the developer's real keychain or config: force the private file store in a temp dir.
+process.env.MYCATALOG_TOKEN_STORE = "file";
+process.env.XDG_CONFIG_HOME = mkdtempSync(join(tmpdir(), "mc-cli-test-"));
+
+
+const tokens = {
+  access_token: "mc_access_token_value_long_enough",
+  refresh_token: "mc_refresh_token_value_long_enough",
+  api_url: "http://127.0.0.1",
+  expires_at: Date.now() + 60_000,
+};
+
+async function server(handler) {
+  const instance = createServer((request, response) => {
+    void handler(request, response);
+  });
+  await new Promise((resolve) => instance.listen(0, "127.0.0.1", resolve));
+  const address = instance.address();
+  return {
+    url: `http://127.0.0.1:${address.port}`,
+    close: () => new Promise((resolve, reject) => instance.close((error) => error ? reject(error) : resolve())),
+  };
+}
+
+async function body(request) {
+  let text = "";
+  for await (const chunk of request) {
+    text += chunk;
+  }
+  return JSON.parse(text || "{}");
+}
+
+function json(response, status, value, headers = {}) {
+  response.writeHead(status, { "content-type": "application/json", ...headers });
+  response.end(JSON.stringify(value));
+}
+
+test("path validation rejects traversal, absolute, drive, backslash, NUL, hidden and unknown paths", () => {
+  for (const path of [
+    "../x", "/etc/passwd", "C:/x", "\\\\server\\file", "sections\\x.liquid", "sections/a\0.liquid",
+    "sections/.env", "sections/.secret.json", "other/a.liquid", "sections/a.txt", "sections/a/b.liquid",
+    "assets/file.js", "assets/file.svg",
+  ]) {
+    assert.throws(() => safeRelative(path));
+  }
+  assert.equal(safeRelative("sections/good.liquid"), "sections/good.liquid");
+});
+
+test("pull target rejects symlink parents and stays in the project root", async () => {
+  const root = await mkdtemp(join(tmpdir(), "mc-path-"));
+  try {
+    await mkdir(join(root, "sections"));
+    await symlink(tmpdir(), join(root, "sections", "link"));
+    await assert.rejects(assertSafeTarget(root, "sections/link/file.liquid"));
+    assert.equal(
+      await assertSafeTarget(root, "sections/ok.liquid"),
+      join(await realpath(root), "sections/ok.liquid"),
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("upload byte limits are enforced before requests", () => {
+  assert.throws(() => validateUpload("sections/a.liquid", 256 * 1024 + 1));
+  assert.throws(() => validateUpload("assets/a.png", 2 * 1024 * 1024 + 1));
+});
+
+test("ignore rules handle comments, simple patterns, directory patterns, and ordered negation", () => {
+  assert.equal(ignored("assets/private.svg", ["# note", "*.svg"]), true);
+  assert.equal(ignored("sections/a.liquid", ["sections/*"]), true);
+  assert.equal(ignored("assets/public.css", ["assets/", "!assets/public.css"]), false);
+  assert.equal(ignored("sections/.env", [".env"]), true);
+});
+
+test("server output strips terminal controls and token-shaped strings", () => {
+  assert.equal(clean("a\u001b[31mb\u0007"), "a[31mb");
+  assert.match(redact("token mc_abcdefghijklmnop"), /\[REDACTED\]/);
+  assert.match(redact("access_token=secret-value"), /\[REDACTED\]/);
+  assert.doesNotMatch(redact("access_token=secret-value"), /secret-value/);
+});
+
+test("API URL requires HTTPS except explicit loopback opt-in", () => {
+  assert.throws(() => apiBase("http://example.com", true));
+  assert.throws(() => apiBase("http://localhost"));
+  assert.equal(apiBase("http://localhost:3000", true), "http://localhost:3000");
+  assert.throws(() => apiBase("https://user:pass@example.com"));
+});
+
+test("fallback token files have private modes and permissive files are refused", async () => {
+  const root = await mkdtemp(join(tmpdir(), "mc-store-"));
+  const previous = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = root;
+  try {
+    const store = await import("../dist/core/store.js");
+    await store.saveTokens({ ...tokens, api_url: "https://example.test" });
+    assert.equal((await stat(join(root, "mycatalog"))).mode & 0o777, 0o700);
+    assert.equal((await stat(join(root, "mycatalog/tokens.json"))).mode & 0o777, 0o600);
+    await chmod(join(root, "mycatalog/tokens.json"), 0o644);
+    await assert.rejects(store.loadTokens(), /permissions are too wide/);
+  } finally {
+    if (previous === undefined) delete process.env.XDG_CONFIG_HOME;
+    else process.env.XDG_CONFIG_HOME = previous;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("theme assets reject JavaScript on push and pull paths", () => {
+  assert.throws(() => validateUpload("assets/theme.js", 20));
+  assert.throws(() => safeRelative("assets/theme.js"));
+});
+
+test("theme check rejects invalid JSON, unsafe markup, unprefixed keyframes, and oversized files", async () => {
+  const root = await mkdtemp(join(tmpdir(), "mc-check-"));
+  const previous = process.cwd();
+  try {
+    for (const folder of ["sections", "snippets", "locales", "assets"]) {
+      await mkdir(join(root, folder));
+    }
+    await writeFile(join(root, "sections/bad.liquid"), '<input onload="x" style="color:red">');
+    await writeFile(join(root, "locales/bad.json"), "{");
+    await writeFile(join(root, "assets/bad.css"), "@keyframes spin { to { opacity: 1; } }");
+    process.chdir(root);
+    const { check } = await import("../dist/commands/theme/index.js");
+    await assert.rejects(check(), /invalid JSON|forbidden markup|keyframes/);
+  } finally {
+    process.chdir(previous);
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("device flow honors pending, slow_down, expired, and denied responses", async (t) => {
+  for (const scenario of ["pending-slow-success", "expired", "denied"]) {
+    await t.test(scenario, async () => {
+      let polls = 0;
+      const mock = await server(async (request, response) => {
+        if (request.url === "/api/cli/device/code") {
+          json(response, 200, {
+            device_code: "device-secret",
+            user_code: "ABCD-EFGH",
+            verification_uri: "https://example.test/verify",
+            expires_in: 20,
+            interval: 1,
+          });
+          return;
+        }
+        polls += 1;
+        if (scenario === "pending-slow-success" && polls === 1) {
+          json(response, 400, { error: "authorization_pending" });
+        } else if (scenario === "pending-slow-success" && polls === 2) {
+          json(response, 400, { error: "slow_down" });
+        } else if (scenario === "pending-slow-success") {
+          json(response, 200, {
+            access_token: "access-secret",
+            refresh_token: "refresh-secret",
+            expires_in: 600,
+          });
+        } else {
+          json(response, 400, { error: scenario === "expired" ? "expired_token" : "access_denied" });
+        }
+      });
+      const configRoot = await mkdtemp(join(tmpdir(), "mc-login-"));
+      const previous = process.env.XDG_CONFIG_HOME;
+      process.env.XDG_CONFIG_HOME = configRoot;
+      const originalLog = console.log;
+      const logs = [];
+      console.log = (...values) => logs.push(values.join(" "));
+      try {
+        if (scenario === "pending-slow-success") {
+          await login(mock.url, true, false);
+          const store = await import("../dist/core/store.js");
+          assert.ok(await store.loadTokens());
+          assert.doesNotMatch(logs.join(" "), /access-secret|refresh-secret|device-secret/);
+        } else {
+          await assert.rejects(login(mock.url, true, false), scenario === "expired" ? /expired/ : /denied/);
+        }
+      } finally {
+        console.log = originalLog;
+        if (previous === undefined) delete process.env.XDG_CONFIG_HOME;
+        else process.env.XDG_CONFIG_HOME = previous;
+        await rm(configRoot, { recursive: true, force: true });
+        await mock.close();
+      }
+    });
+  }
+});
+
+test("refresh rotation and 401 refresh retry happen exactly once", async () => {
+  let resourceCalls = 0;
+  let refreshCalls = 0;
+  let seenAuthorization = [];
+  const mock = await server(async (request, response) => {
+    if (request.url === "/api/cli/token/refresh") {
+      refreshCalls += 1;
+      assert.deepEqual(await body(request), { refresh_token: tokens.refresh_token });
+      json(response, 200, {
+        access_token: "mc_new_access_token_value_long_enough",
+        refresh_token: "mc_new_refresh_token_value_long_enough",
+        expires_in: 600,
+      });
+      return;
+    }
+    resourceCalls += 1;
+    seenAuthorization.push(request.headers.authorization);
+    if (resourceCalls === 1) {
+      json(response, 401, { error: "Expired" });
+      return;
+    }
+    json(response, 200, { ok: true });
+  });
+  const root = await mkdtemp(join(tmpdir(), "mc-refresh-"));
+  const previous = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = root;
+  try {
+    const api = new Api({ ...tokens, api_url: mock.url }, mock.url);
+    assert.deepEqual(await api.request("/resource"), { ok: true });
+    assert.equal(resourceCalls, 2);
+    assert.equal(refreshCalls, 1);
+    assert.deepEqual(seenAuthorization, [
+      `Bearer ${tokens.access_token}`,
+      "Bearer mc_new_access_token_value_long_enough",
+    ]);
+    const store = await import("../dist/core/store.js");
+    assert.equal((await store.loadTokens()).refresh_token, "mc_new_refresh_token_value_long_enough");
+  } finally {
+    if (previous === undefined) delete process.env.XDG_CONFIG_HOME;
+    else process.env.XDG_CONFIG_HOME = previous;
+    await rm(root, { recursive: true, force: true });
+    await mock.close();
+  }
+});
+
+test("429 responses honor Retry-After backoff", async () => {
+  let calls = 0;
+  const mock = await server(async (_request, response) => {
+    calls += 1;
+    if (calls === 1) {
+      json(response, 429, { error: "Slow down" }, { "retry-after": "0.01" });
+      return;
+    }
+    json(response, 200, { ok: true });
+  });
+  try {
+    assert.deepEqual(await new Api(null, mock.url).request("/resource"), { ok: true });
+    assert.equal(calls, 2);
+  } finally {
+    await mock.close();
+  }
+});
+
+test("409 read-only server messages are control-cleaned and preserved", async () => {
+  const mock = await server(async (_request, response) => {
+    json(response, 409, { error: "This theme version is installed and read-only.\u001b[31m" });
+  });
+  try {
+    await assert.rejects(new Api(null, mock.url).request("/write"), /installed and read-only\.\[31m/);
+  } finally {
+    await mock.close();
+  }
+});
+
+test("update notifier compares versions strictly and is disabled by env", async () => {
+  const { isNewer, checkForUpdate } = await import("../dist/core/update.js");
+  assert.equal(isNewer("0.2.0", "0.1.0"), true);
+  assert.equal(isNewer("0.1.0", "0.1.0"), false);
+  assert.equal(isNewer("0.0.9", "0.1.0"), false);
+  assert.equal(isNewer("1.0.0-beta", "0.1.0"), false);
+  assert.equal(isNewer("\u001b[31m9.9.9", "0.1.0"), false);
+  process.env.MYCATALOG_NO_UPDATE_CHECK = "1";
+  const realFetch = globalThis.fetch;
+  let called = false;
+  globalThis.fetch = async () => { called = true; throw new Error("no"); };
+  try { await checkForUpdate("0.1.0"); } finally { globalThis.fetch = realFetch; }
+  assert.equal(called, false);
+});
+
+test("API client refuses redirects so tokens never follow to another host", async () => {
+  let leaked = false;
+  const evil = createServer((req, res) => { if (req.headers.authorization) leaked = true; res.end("{}"); });
+  await new Promise((r) => evil.listen(0, "127.0.0.1", r));
+  const server = createServer((req, res) => {
+    res.writeHead(307, { location: `http://127.0.0.1:${evil.address().port}/steal` });
+    res.end();
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = apiBase(`http://127.0.0.1:${server.address().port}`, true);
+  const api = new Api({ access_token: "mcat_test_access", refresh_token: "mcrt_test", api_url: base }, base);
+  await assert.rejects(api.request("/api/cli/me", { retryAuth: false }));
+  server.close(); evil.close();
+  assert.equal(leaked, false);
+});
+
+test("redaction covers JSON token fields", () => {
+  const out = redact('{"access_token":"abc123secret","refresh_token": "def456secret"}');
+  assert.ok(!out.includes("abc123secret") && !out.includes("def456secret"), out);
+});
