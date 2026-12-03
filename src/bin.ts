@@ -6,7 +6,7 @@ import * as theme from "./commands/theme/index.js";
 import { print, redact } from "./core/output.js";
 import { checkForUpdate } from "./core/update.js";
 
-const VERSION = "0.1.0";
+const VERSION = "0.1.1";
 
 const HELP = `mycatalog <command>
 
