@@ -186,12 +186,15 @@ test("theme push uploads layouts after section files", async () => {
     await writeFile(join(root, "mycatalog.json"), JSON.stringify({ themeId: "t1", versionId: "v1" }));
     await writeFile(join(root, "sections/hero.liquid"), '{% schema %}{"name":"Hero","settings":[]}{% endschema %}');
     await writeFile(join(root, "templates/index.json"), JSON.stringify({ sections: [{ type: "hero" }] }));
+    await mkdir(join(root, "snippets")); await writeFile(join(root, "snippets/card.liquid"), "{{ product.title }}");
     process.chdir(root);
     const { push } = await import("../dist/commands/theme/index.js");
     const log = console.log; console.log = () => {};
     try { await push(undefined, true); } finally { console.log = log; }
     assert.ok(calls.findIndex((call) => call.url.includes("/sections/hero")) < calls.findIndex((call) => call.url.endsWith("/layout")));
     assert.deepEqual(calls.find((call) => call.url.endsWith("/layout")).body, { layout: { index: { sections: [{ type: "hero" }] } } });
+    // Regression: push once uploaded only sections/, so themes lost their snippets.
+    assert.deepEqual(calls.find((call) => call.url.endsWith("/snippets")).body, { name: "card", source: "{{ product.title }}" });
     // theme dev re-sends only changed files; the server replaces all layouts, so product.json must still be sent.
     await writeFile(join(root, "templates/product.json"), JSON.stringify({ sections: [{ type: "@main" }] }));
     calls.length = 0;

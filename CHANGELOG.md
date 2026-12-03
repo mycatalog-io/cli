@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.6
+
+- Fix: `theme push` now uploads `snippets/`, `locales/` and `assets/` (earlier versions uploaded only `sections/`, so themes lost their snippets).
+
 ## 0.1.5
 
 - Page layouts: `templates/index.json` (home) and `templates/product.json` (product page) are uploaded by `theme push`/`theme dev`, downloaded by `theme pull`, and validated by `theme check`.

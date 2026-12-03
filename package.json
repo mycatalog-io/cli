@@ -1,16 +1,39 @@
 {
   "name": "@mycatalog/cli",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "MyCatalog theme developer CLI",
   "license": "MIT",
-  "repository": { "type": "git", "url": "git+https://github.com/mycatalog-io/cli.git" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mycatalog-io/cli.git"
+  },
   "homepage": "https://github.com/mycatalog-io/cli#readme",
-  "bugs": { "url": "https://github.com/mycatalog-io/cli/issues" },
+  "bugs": {
+    "url": "https://github.com/mycatalog-io/cli/issues"
+  },
   "type": "module",
-  "bin": { "mycatalog": "dist/bin.js" },
-  "files": ["dist", "README.md", "LICENSE"],
-  "engines": { "node": ">=22" },
-  "publishConfig": { "access": "public", "provenance": true },
-  "scripts": { "build": "tsc", "typecheck": "tsc --noEmit", "test": "npm run build && node --test" },
-  "devDependencies": { "@types/node": "20.19.33", "typescript": "5.9.3" }
+  "bin": {
+    "mycatalog": "dist/bin.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test"
+  },
+  "devDependencies": {
+    "@types/node": "20.19.33",
+    "typescript": "5.9.3"
+  }
 }

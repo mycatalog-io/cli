@@ -25,7 +25,7 @@ async function projectFiles(root = process.cwd()): Promise<LocalFile[]> {
   }
 
   const files: LocalFile[] = [];
-  for (const directory of ["sections", "templates"]) { // other folders are optional on the server
+  for (const directory of DIRS) { // a missing folder is fine (readdir falls back to [])
     for (const entry of await readdir(join(root, directory), { withFileTypes: true }).catch(() => [])) {
       const path = `${directory}/${entry.name}`;
       if (!entry.isFile() || ignored(path, patterns) || (directory === "templates" && !["templates/index.json", "templates/product.json"].includes(path))) {
