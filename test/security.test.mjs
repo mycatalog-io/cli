@@ -351,3 +351,21 @@ test("store picker accepts a menu number or exact id and rejects anything else",
   assert.equal(pickStore(stores, " s1 "), "s1");
   for (const bad of ["0", "3", "", "-1", "1.5", "s3", "one"]) assert.equal(pickStore(stores, bad), undefined);
 });
+
+test("preview 404 explains that storeId must be an ID, not a slug", async () => {
+  const mock = await server(async (_request, response) => json(response, 404, { error: "Not found" }));
+  const root = await mkdtemp(join(tmpdir(), "mc-preview-"));
+  const cwd = process.cwd();
+  try {
+    const store = await import("../dist/core/store.js");
+    await store.saveTokens({ ...tokens, api_url: mock.url });
+    await writeFile(join(root, "mycatalog.json"), JSON.stringify({ themeId: "t1", versionId: "v1", storeId: "my-store" }));
+    process.chdir(root);
+    const { preview } = await import("../dist/commands/theme/index.js");
+    await assert.rejects(preview(), /storeId must be a store ID from `mycatalog whoami` \(not a slug/);
+  } finally {
+    process.chdir(cwd);
+    await mock.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});

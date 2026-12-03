@@ -68,7 +68,7 @@ The CLI tells you about a new version at most once a day; it never updates itsel
 - `mycatalog theme check` — run local folder, JSON, markup, CSS animation, and size checks.
 - `mycatalog --help`, `mycatalog theme --help`, `mycatalog --version` — show usage or version.
 
-Set `themeId`, `versionId`, and optionally `storeId` in the project's `mycatalog.json`. The file contains identifiers
+Set `themeId`, `versionId`, and optionally `storeId` in the project's `mycatalog.json`. All three are IDs, never names or slugs: get `themeId`/`versionId` from `mycatalog theme list` and `storeId` from `mycatalog whoami` (a store slug like `my-store` returns "Not found"). The file contains identifiers
 only and cannot change the API host that receives credentials. Global `--json` enables machine-readable output;
 `--verbose` is reserved for safe diagnostics.
 

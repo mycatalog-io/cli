@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.4
+
+- `theme preview` "Not found" now explains the fix: `storeId` must be a store ID from `mycatalog whoami` (not a slug), and theme/version IDs must come from `mycatalog theme list`.
+- README: all `mycatalog.json` values are IDs, never names or slugs.
+
 ## 0.1.3
 
 - `theme preview` and `theme dev` ask which store to use when none is set: pick from your stores by name and ID (one store is used automatically).

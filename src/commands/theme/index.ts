@@ -349,7 +349,10 @@ export async function preview(store?: string): Promise<void> {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ storeId }),
     },
-  );
+  ).catch((error: Error) => {
+    if (!/\(404\)|not found/i.test(error.message)) throw error;
+    throw new Error(`${error.message}. Check mycatalog.json: storeId must be a store ID from \`mycatalog whoami\` (not a slug such as "my-store") for a store you own, and themeId/versionId must come from \`mycatalog theme list\`.`);
+  });
   if (typeof response.url !== "string") {
     throw new Error("Preview response did not include a URL");
   }
