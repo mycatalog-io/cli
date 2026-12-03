@@ -141,6 +141,17 @@ test("theme check rejects invalid JSON, unsafe markup, unprefixed keyframes, and
   }
 });
 
+test("theme schema and locale validators match server rules", async () => {
+  const { validateSectionSchema, validateLocales } = await import("../dist/core/validate.js");
+  const valid = { name: "Example", settings: [] };
+  assert.equal(validateSectionSchema({ ...valid, max_blocks: 0 }), "max_blocks: integer 1-50 required");
+  assert.equal(validateSectionSchema({ ...valid, max_blocks: 51 }), "max_blocks: integer 1-50 required");
+  assert.equal(validateSectionSchema(valid), null);
+  assert.equal(validateSectionSchema({ ...valid, settings: [{ id: "thing", type: "mystery", label: "Thing" }] }), "settings[0].type: unknown type");
+  assert.equal(validateLocales({ default: "en", locales: { en: { "cart.title": "Cart" } } }), 'en: Invalid key "cart.title": use letters, digits, _ and -');
+  assert.equal(validateLocales({ default: "en", locales: { en: { cart: { title: "Cart" } } } }), null);
+});
+
 test("device flow honors pending, slow_down, expired, and denied responses", async (t) => {
   for (const scenario of ["pending-slow-success", "expired", "denied"]) {
     await t.test(scenario, async () => {

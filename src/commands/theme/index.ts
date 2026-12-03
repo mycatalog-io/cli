@@ -7,6 +7,7 @@ import { Api } from "../../core/api.js";
 import { loadConfig } from "../../core/config.js";
 import { assertSafeTarget, DIRS, ignored, safeRelative, validateUpload } from "../../core/paths.js";
 import { clean, print } from "../../core/output.js";
+import { validateLocales, validateSectionSchema } from "../../core/validate.js";
 
 const API = "/api/developer/themes";
 const FORBIDDEN = /<(?:script|form|input)\b|\bon\w+\s*=|\bstyle\s*=/i;
@@ -24,7 +25,7 @@ async function projectFiles(root = process.cwd()): Promise<LocalFile[]> {
   }
 
   const files: LocalFile[] = [];
-  for (const directory of DIRS) {
+  for (const directory of ["sections"]) { // snippets, locales and assets are optional on the server
     for (const entry of await readdir(join(root, directory), { withFileTypes: true }).catch(() => [])) {
       const path = `${directory}/${entry.name}`;
       if (!entry.isFile() || ignored(path, patterns)) {
@@ -70,7 +71,7 @@ export async function init(directory = "."): Promise<void> {
 /** Check required folders, JSON, forbidden markup, animation prefixes, and byte limits locally. */
 export async function check(): Promise<void> {
   const errors: string[] = [];
-  for (const directory of DIRS) {
+  for (const directory of ["sections"]) { // snippets, locales and assets are optional on the server
     try {
       if (!(await stat(directory)).isDirectory()) {
         errors.push(`Missing folder ${directory}/`);
@@ -94,6 +95,25 @@ export async function check(): Promise<void> {
     }
     if (file.path.endsWith(".css") && /@keyframes\s+(?!theme-)[\w-]+/i.test(text)) {
       errors.push(`${file.path}: @keyframes names must start with theme-`);
+    }
+  }
+  const files = await projectFiles();
+  for (const file of files.filter((candidate) => candidate.path.startsWith("sections/") && candidate.path.endsWith(".liquid"))) {
+    try {
+      const { schema } = sectionPayload(file, files);
+      const error = validateSectionSchema(schema);
+      if (error) errors.push(`${file.path}: ${error}`);
+    } catch (error) {
+      errors.push(`${file.path}: ${error instanceof Error ? error.message : "invalid schema"}`);
+    }
+  }
+  const localeFiles = files.filter((file) => file.path.startsWith("locales/"));
+  if (localeFiles.length) {
+    try {
+      const error = validateLocales(localeBundle(localeFiles));
+      if (error) errors.push(`locales/: ${error}`);
+    } catch (error) {
+      errors.push(`locales/: ${error instanceof Error ? error.message : "invalid locale bundle"}`);
     }
   }
   if (errors.length) {
@@ -185,6 +205,17 @@ async function pushSection(api: Api, base: string, file: LocalFile, files: Local
   if (!name.endsWith(".liquid")) {
     return;
   }
+  const { template, schema } = sectionPayload(file, files);
+  const cssFile = files.find((candidate) => candidate.path === `sections/${name.replace(/\.liquid$/, ".css")}`);
+  await api.request(`${base}/sections/${encodeURIComponent(name.replace(/\.liquid$/, ""))}`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ template, schema, css: cssFile?.bytes.toString("utf8") ?? null }),
+  });
+}
+
+function sectionPayload(file: LocalFile, files: LocalFile[]): { template: string; schema: unknown } {
+  const name = file.path.slice("sections/".length);
   const source = file.bytes.toString("utf8");
   const schemaMatch = /{%[-]?\s*schema\s*[-]?%}([\s\S]*?){%[-]?\s*endschema\s*[-]?%}/.exec(source);
   let template = source;
@@ -199,12 +230,7 @@ async function pushSection(api: Api, base: string, file: LocalFile, files: Local
     }
     schema = JSON.parse(sidecar.bytes.toString("utf8"));
   }
-  const cssFile = files.find((candidate) => candidate.path === `sections/${name.replace(/\.liquid$/, ".css")}`);
-  await api.request(`${base}/sections/${encodeURIComponent(name.replace(/\.liquid$/, ""))}`, {
-    method: "PUT",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ template, schema, css: cssFile?.bytes.toString("utf8") ?? null }),
-  });
+  return { template, schema };
 }
 
 /** List themes returned by the developer API. */
