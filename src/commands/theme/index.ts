@@ -115,10 +115,16 @@ async function confirmPush(): Promise<boolean> {
 }
 
 /** Upload validated theme files to a draft version after showing the full upload summary. */
-export async function push(version?: string, yes = false): Promise<void> {
+export async function push(version?: string, yes = false, only?: Set<string>): Promise<void> {
   const ids = requireIds(await loadConfig());
   const api = await Api.fromStore();
-  const files = await projectFiles();
+  const all = await projectFiles();
+  // A changed section .css re-uploads its .liquid; any locale change re-sends all locales (one request).
+  const wanted = (path: string) => !only || only.has(path) ||
+    (path.endsWith(".liquid") && only.has(path.replace(/\.liquid$/, ".css"))) ||
+    (path.startsWith("locales/") && [...only].some((p) => p.startsWith("locales/")));
+  const files = all.filter((file) => wanted(file.path));
+  if (!files.length) return;
   const selectedVersion = version || ids.versionId;
   console.log(`Uploading ${files.length} files to theme ${ids.themeId}, version ${selectedVersion}:\n` +
     files.map((file) => `  ${file.path} (${file.bytes.length} bytes)`).join("\n"));
@@ -145,7 +151,33 @@ export async function push(version?: string, yes = false): Promise<void> {
       await api.request(`${base}/assets`, { method: "POST", body: form });
     }
   }
+  const localeFiles = all.filter((file) => file.path.startsWith("locales/"));
+  if (files.some((file) => file.path.startsWith("locales/"))) {
+    await api.request(`${base}/locales`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ locales: localeBundle(localeFiles) }),
+    });
+  }
   console.log(`Uploaded ${files.length} files.`);
+}
+
+/** locales/<code>.json and locales/<code>.default.json → the platform's { default, locales } shape. */
+export function localeBundle(files: { path: string; bytes: Buffer }[]): { default: string; locales: Record<string, unknown> } {
+  const locales: Record<string, unknown> = {};
+  let fallback: string | undefined;
+  for (const file of files) {
+    const match = /^locales\/(.+?)(\.default)?\.json$/.exec(file.path);
+    if (!match) continue;
+    try {
+      locales[match[1]] = JSON.parse(file.bytes.toString("utf8"));
+    } catch {
+      throw new Error(`${file.path} is not valid JSON`);
+    }
+    if (match[2]) fallback = match[1];
+  }
+  const codes = Object.keys(locales);
+  return { default: fallback ?? (codes.includes("en") ? "en" : codes[0]), locales };
 }
 
 async function pushSection(api: Api, base: string, file: LocalFile, files: LocalFile[]): Promise<void> {
@@ -275,6 +307,7 @@ export async function dev(store?: string): Promise<void> {
   await preview(store);
   const { watch } = await import("node:fs");
   let timer: NodeJS.Timeout | undefined;
+  const changed = new Set<string>();
   watch(process.cwd(), { recursive: true }, (_event, name) => {
     if (!name) {
       return;
@@ -284,9 +317,12 @@ export async function dev(store?: string): Promise<void> {
     } catch {
       return;
     }
+    changed.add(String(name).split("\\").join("/"));
     clearTimeout(timer);
     timer = setTimeout(() => {
-      void push(undefined, true).catch((error: unknown) => {
+      const batch = new Set(changed);
+      changed.clear();
+      void push(undefined, true, batch).catch((error: unknown) => {
         console.error(clean(error instanceof Error ? error.message : error));
       });
     }, 400);

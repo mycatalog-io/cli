@@ -19,6 +19,6 @@ export function redact(value: unknown): string {
 
 /** Print JSON for automation or safe plain text for interactive use. */
 export function print(value: unknown, json = false): void {
-  const text = json ? JSON.stringify(value) : clean(value);
+  const text = json ? JSON.stringify(value) : clean(typeof value === "string" ? value : JSON.stringify(value, null, 2));
   console.log(redact(text));
 }

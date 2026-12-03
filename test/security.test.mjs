@@ -306,3 +306,29 @@ test("redaction covers JSON token fields", () => {
   const out = redact('{"access_token":"abc123secret","refresh_token": "def456secret"}');
   assert.ok(!out.includes("abc123secret") && !out.includes("def456secret"), out);
 });
+
+test("print shows objects as JSON, never [object Object], and still redacts", async () => {
+  const { print } = await import("../dist/core/output.js");
+  const lines = [];
+  const log = console.log;
+  console.log = (line) => lines.push(line);
+  try {
+    print({ name: "Dev", token: "mc_at_abcdefghijklmnopqrstuvwxyz" });
+    print({ name: "Dev" }, true);
+  } finally { console.log = log; }
+  assert.ok(lines[0].includes('"name": "Dev"'), lines[0]);
+  assert.ok(!lines.join("").includes("[object Object]"));
+  assert.ok(!lines[0].includes("abcdefghijklmnop"), lines[0]);
+  assert.equal(lines[1], '{"name":"Dev"}');
+});
+
+test("locale files become one { default, locales } bundle", async () => {
+  const { localeBundle } = await import("../dist/commands/theme/index.js");
+  const b = (s) => Buffer.from(s);
+  assert.deepEqual(localeBundle([
+    { path: "locales/hi.json", bytes: b('{"a":"नमस्ते"}') },
+    { path: "locales/en.default.json", bytes: b('{"a":"Hello"}') },
+  ]), { default: "en", locales: { hi: { a: "नमस्ते" }, en: { a: "Hello" } } });
+  assert.equal(localeBundle([{ path: "locales/fr.json", bytes: b("{}") }]).default, "fr");
+  assert.throws(() => localeBundle([{ path: "locales/en.json", bytes: b("{bad") }]), /not valid JSON/);
+});
