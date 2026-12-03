@@ -305,15 +305,44 @@ async function writePulledFile(root: string, path: string, contents: string | Bu
   });
 }
 
+type StoreChoice = { id: string; name: string };
+
+/** Resolve a menu answer (1-based number or exact store ID) to a store ID, or undefined if invalid. */
+export function pickStore(stores: StoreChoice[], answer: string): string | undefined {
+  const value = answer.trim();
+  const index = /^\d+$/.test(value) ? Number(value) - 1 : -1;
+  return stores[index]?.id ?? stores.find((s) => s.id === value)?.id;
+}
+
+/** Ask which owned store to preview on; one store is chosen automatically. */
+async function selectStore(api: Api): Promise<string> {
+  const me = await api.request("/api/cli/me");
+  const stores: StoreChoice[] = Array.isArray(me.stores) ? me.stores.filter((s: any) => typeof s?.id === "string") : [];
+  if (stores.length === 0) throw new Error("You don't own any stores. Create one in the dashboard, then try again.");
+  if (stores.length === 1) {
+    console.log(`Using store ${clean(String(stores[0].name))} (${clean(stores[0].id)})`);
+    return stores[0].id;
+  }
+  stores.forEach((s, i) => console.log(`  ${i + 1}) ${clean(String(s.name))}  ${clean(s.id)}`));
+  if (!stdin.isTTY || !stdout.isTTY) throw new Error("Provide --store or set storeId in mycatalog.json");
+  const readline = createInterface({ input: stdin, output: stdout });
+  try {
+    const id = pickStore(stores, await readline.question(`Choose a store [1-${stores.length}]: `));
+    if (!id) throw new Error("Invalid choice. Run again, or pass --store <id>.");
+    console.log(`Tip: set "storeId": "${clean(id)}" in mycatalog.json to skip this question.`);
+    return id;
+  } finally {
+    readline.close();
+  }
+}
+
 /** Print a preview URL for the configured draft and an explicitly selected owned store. */
 export async function preview(store?: string): Promise<void> {
   const config = await loadConfig();
   const ids = requireIds(config);
-  const storeId = store || config.storeId;
-  if (!storeId) {
-    throw new Error("Provide --store or set storeId in mycatalog.json");
-  }
-  const response = await (await Api.fromStore()).request(
+  const api = await Api.fromStore();
+  const storeId = store || config.storeId || await selectStore(api);
+  const response = await api.request(
     `${versionPath(ids.themeId, ids.versionId)}/preview`,
     {
       method: "POST",

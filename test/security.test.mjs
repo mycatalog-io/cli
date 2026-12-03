@@ -343,3 +343,11 @@ test("locale files become one { default, locales } bundle", async () => {
   assert.equal(localeBundle([{ path: "locales/fr.json", bytes: b("{}") }]).default, "fr");
   assert.throws(() => localeBundle([{ path: "locales/en.json", bytes: b("{bad") }]), /not valid JSON/);
 });
+
+test("store picker accepts a menu number or exact id and rejects anything else", async () => {
+  const { pickStore } = await import("../dist/commands/theme/index.js");
+  const stores = [{ id: "s1", name: "One" }, { id: "s2", name: "Two" }];
+  assert.equal(pickStore(stores, "2"), "s2");
+  assert.equal(pickStore(stores, " s1 "), "s1");
+  for (const bad of ["0", "3", "", "-1", "1.5", "s3", "one"]) assert.equal(pickStore(stores, bad), undefined);
+});

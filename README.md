@@ -34,11 +34,12 @@ npx @mycatalog/cli theme dev
 
 ```sh
 mycatalog login                   # shows a code; approve it in your browser
+mycatalog whoami                  # your account and store ids
 mycatalog theme list              # your themes and version ids
 mycatalog theme init my-theme     # or cd into an existing theme folder
 cd my-theme                       # set themeId, versionId and storeId in mycatalog.json
 mycatalog theme check             # same checks as the server
-mycatalog theme dev               # upload, print a preview link, re-upload on save
+mycatalog theme dev               # upload, pick a store, print a preview link, re-upload on save
 ```
 
 Login uses the OAuth device flow. It displays a code and verification page, then asks before opening the browser. Use

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.3
+
+- `theme preview` and `theme dev` ask which store to use when none is set: pick from your stores by name and ID (one store is used automatically).
+- `whoami` lists your stores with their IDs.
+- Clearer install steps and `command not found` help in the README.
+
+## 0.1.2
+
+- `theme check` validates section schemas and locales like the server.
+
 ## 0.1.1
 
 - Published from GitHub Actions with npm Trusted Publishing and provenance.
