@@ -464,3 +464,9 @@ test("preview 404 explains that storeId must be an ID, not a slug", async () => 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("theme-wide settings file is allowed; other config files and types are not", () => {
+  assert.equal(safeRelative("config/settings_schema.json"), "config/settings_schema.json");
+  assert.throws(() => safeRelative("config/settings.liquid"));
+  assert.throws(() => validateUpload("config/settings_schema.json", 64 * 1024 + 1));
+});

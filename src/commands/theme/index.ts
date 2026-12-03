@@ -28,7 +28,7 @@ async function projectFiles(root = process.cwd()): Promise<LocalFile[]> {
   for (const directory of DIRS) { // a missing folder is fine (readdir falls back to [])
     for (const entry of await readdir(join(root, directory), { withFileTypes: true }).catch(() => [])) {
       const path = `${directory}/${entry.name}`;
-      if (!entry.isFile() || ignored(path, patterns) || (directory === "templates" && !["templates/index.json", "templates/product.json"].includes(path))) {
+      if (!entry.isFile() || ignored(path, patterns) || (directory === "templates" && !["templates/index.json", "templates/product.json"].includes(path)) || (directory === "config" && path !== "config/settings_schema.json")) {
         continue;
       }
       const safe = safeRelative(path);
@@ -204,6 +204,13 @@ export async function push(version?: string, yes = false, only?: Set<string>): P
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ locales: localeBundle(localeFiles) }),
     });
+  }
+  const settingsFile = files.find((file) => file.path === "config/settings_schema.json");
+  if (settingsFile) {
+    let schema: unknown;
+    try { schema = JSON.parse(settingsFile.bytes.toString("utf8")); }
+    catch { throw new Error("config/settings_schema.json is not valid JSON"); }
+    await api.request(`${base}/settings`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ schema }) });
   }
   if (selectedLayouts.length) {
     const layout: Record<string, unknown> = {};

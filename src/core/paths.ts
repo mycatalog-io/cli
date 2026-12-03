@@ -1,7 +1,7 @@
 import { lstat, realpath } from "node:fs/promises";
 import { extname, join, resolve, sep } from "node:path";
 
-export const DIRS = ["sections", "snippets", "locales", "assets", "templates"] as const;
+export const DIRS = ["sections", "snippets", "locales", "assets", "templates", "config"] as const;
 
 const allowed: Record<string, string[]> = {
   sections: [".liquid", ".css", ".json"],
@@ -9,6 +9,7 @@ const allowed: Record<string, string[]> = {
   locales: [".json"],
   assets: [".css", ".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif", ".woff", ".woff2", ".ttf", ".otf", ".eot"],
   templates: [".json"],
+  config: [".json"],
 };
 
 export const limits: Record<string, number> = {
@@ -17,6 +18,7 @@ export const limits: Record<string, number> = {
   locales: 256 * 1024,
   assets: 2 * 1024 * 1024,
   templates: 64 * 1024,
+  config: 64 * 1024,
 };
 
 /** Restrict local theme paths to supported, non-hidden files directly in allowed folders. */

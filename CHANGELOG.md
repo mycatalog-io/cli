@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.8
+
+- `theme push` uploads `config/settings_schema.json` (theme-wide settings, including the notification `toast_*` settings). Other files in `config/` are refused.
+
 ## 0.1.7
 
 - Layouts: a section entry may set `"width": "full"` or `"container"` (default container).
