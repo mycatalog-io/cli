@@ -151,7 +151,7 @@ test("theme check validates local layouts", async () => {
   try {
     await mkdir(join(root, "sections")); await mkdir(join(root, "templates"));
     await writeFile(join(root, "sections/hero.liquid"), '<section></section>\n{% schema %}{"name":"Hero","settings":[]}\n{% endschema %}');
-    await writeFile(join(root, "templates/index.json"), JSON.stringify({ sections: [{ type: "hero" }] }));
+    await writeFile(join(root, "templates/index.json"), JSON.stringify({ sections: [{ type: "hero", width: "full", blocks: [{ id: "b1", type: "item", settings: {} }] }] }));
     process.chdir(root);
     const { check } = await import("../dist/commands/theme/index.js");
     await check();
@@ -159,6 +159,8 @@ test("theme check validates local layouts", async () => {
       [{ sections: [{ type: "missing" }] }, /unknown section handle/],
       [{ sections: [{ type: "hero", extra: true }] }, /invalid keys/],
       [{ sections: Array.from({ length: 26 }, () => ({ type: "hero" })) }, /at most 25/],
+      [{ sections: [{ type: "hero", width: "wide" }] }, /width must be/],
+      [{ sections: [{ type: "hero", blocks: [{ type: "item" }] }] }, /needs a string id/],
     ]) {
       await writeFile(join(root, "templates/index.json"), JSON.stringify(layout));
       await assert.rejects(check(), expected);

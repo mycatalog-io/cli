@@ -107,12 +107,14 @@ export async function check(): Promise<void> {
       if (!layout || typeof layout !== "object" || Array.isArray(layout) || Object.keys(layout).some((key) => key !== "sections") || !Array.isArray(layout.sections)) throw new Error("must be an object containing only sections");
       if (layout.sections.length > 25) throw new Error("at most 25 sections are allowed");
       layout.sections.forEach((section: any, index: number) => {
-        if (!section || typeof section !== "object" || Array.isArray(section) || Object.keys(section).some((key) => !["type", "settings", "blocks"].includes(key))) throw new Error(`sections[${index}] has invalid keys`);
+        if (!section || typeof section !== "object" || Array.isArray(section) || Object.keys(section).some((key) => !["type", "settings", "blocks", "width"].includes(key))) throw new Error(`sections[${index}] has invalid keys`);
+        if (section.width !== undefined && section.width !== "full" && section.width !== "container") throw new Error(`sections[${index}].width must be "full" or "container"`);
+        if (section.blocks !== undefined && (!Array.isArray(section.blocks) || section.blocks.some((block: any) => !block || typeof block.id !== "string" || !block.id))) throw new Error(`sections[${index}].blocks: every block needs a string id`);
         const reserved = ["header", "footer", "product", "collection", "cart-drawer"];
         if (section.type === "@main" && file.path === "templates/product.json") {
           if (index !== 0) throw new Error("@main must be first");
         } else if (["@reviews", "@related"].includes(section.type) && file.path === "templates/product.json") {
-          if (section.settings !== undefined || section.blocks !== undefined) throw new Error(`${section.type} cannot have settings or blocks`);
+          if (section.settings !== undefined || section.blocks !== undefined || section.width !== undefined) throw new Error(`${section.type} cannot have settings, blocks or width`);
         } else if (typeof section.type !== "string" || section.type.startsWith("@") || reserved.includes(section.type) || !sectionHandles.has(section.type)) {
           throw new Error(`unknown section handle ${String(section.type)}`);
         }

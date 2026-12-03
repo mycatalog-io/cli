@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.7
+
+- Layouts: a section entry may set `"width": "full"` or `"container"` (default container).
+- `theme check` now requires every layout block to have a string `id` (the server already did).
+
 ## 0.1.6
 
 - Fix: `theme push` now uploads `snippets/`, `locales/` and `assets/` (earlier versions uploaded only `sections/`, so themes lost their snippets).
