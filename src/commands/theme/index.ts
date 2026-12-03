@@ -25,10 +25,10 @@ async function projectFiles(root = process.cwd()): Promise<LocalFile[]> {
   }
 
   const files: LocalFile[] = [];
-  for (const directory of ["sections"]) { // snippets, locales and assets are optional on the server
+  for (const directory of ["sections", "templates"]) { // other folders are optional on the server
     for (const entry of await readdir(join(root, directory), { withFileTypes: true }).catch(() => [])) {
       const path = `${directory}/${entry.name}`;
-      if (!entry.isFile() || ignored(path, patterns)) {
+      if (!entry.isFile() || ignored(path, patterns) || (directory === "templates" && !["templates/index.json", "templates/product.json"].includes(path))) {
         continue;
       }
       const safe = safeRelative(path);
@@ -62,6 +62,7 @@ export async function init(directory = "."): Promise<void> {
     `<section><h2>{{ section.settings.heading }}</h2></section>\n{% schema %}\n` +
       `{"name":"Example","settings":[{"id":"heading","type":"text","label":"Heading","default":"Hello"}]}\n{% endschema %}\n`,
   );
+  await writeFile(join(root, "templates/index.json"), '{\n  "sections": [\n    { "type": "example", "settings": { "heading": "Hello" } }\n  ]\n}\n');
   await writeFile(join(root, "locales/en.default.json"), '{"general":{"hello":"Hello"}}\n');
   await writeFile(join(root, "mycatalog.json"), '{\n  "themeId": "",\n  "versionId": "",\n  "storeId": ""\n}\n');
   await writeFile(join(root, ".mycatalogignore"), "# files not uploaded\n");
@@ -98,6 +99,26 @@ export async function check(): Promise<void> {
     }
   }
   const files = await projectFiles();
+  const sectionHandles = new Set(files.filter((file) => file.path.startsWith("sections/") && file.path.endsWith(".liquid"))
+    .map((file) => file.path.slice("sections/".length, -".liquid".length)));
+  for (const file of files.filter((candidate) => candidate.path.startsWith("templates/"))) {
+    try {
+      const layout = JSON.parse(file.bytes.toString("utf8"));
+      if (!layout || typeof layout !== "object" || Array.isArray(layout) || Object.keys(layout).some((key) => key !== "sections") || !Array.isArray(layout.sections)) throw new Error("must be an object containing only sections");
+      if (layout.sections.length > 25) throw new Error("at most 25 sections are allowed");
+      layout.sections.forEach((section: any, index: number) => {
+        if (!section || typeof section !== "object" || Array.isArray(section) || Object.keys(section).some((key) => !["type", "settings", "blocks"].includes(key))) throw new Error(`sections[${index}] has invalid keys`);
+        const reserved = ["header", "footer", "product", "collection", "cart-drawer"];
+        if (section.type === "@main" && file.path === "templates/product.json") {
+          if (index !== 0) throw new Error("@main must be first");
+        } else if (["@reviews", "@related"].includes(section.type) && file.path === "templates/product.json") {
+          if (section.settings !== undefined || section.blocks !== undefined) throw new Error(`${section.type} cannot have settings or blocks`);
+        } else if (typeof section.type !== "string" || section.type.startsWith("@") || reserved.includes(section.type) || !sectionHandles.has(section.type)) {
+          throw new Error(`unknown section handle ${String(section.type)}`);
+        }
+      });
+    } catch (error) { errors.push(`${file.path}: ${error instanceof Error ? error.message : "invalid layout"}`); }
+  }
   for (const file of files.filter((candidate) => candidate.path.startsWith("sections/") && candidate.path.endsWith(".liquid"))) {
     try {
       const { schema } = sectionPayload(file, files);
@@ -141,10 +162,13 @@ export async function push(version?: string, yes = false, only?: Set<string>): P
   const all = await projectFiles();
   // A changed section .css re-uploads its .liquid; any locale change re-sends all locales (one request).
   const wanted = (path: string) => !only || only.has(path) ||
+    (path.startsWith("templates/") && [...only].some((p) => p.startsWith("templates/"))) ||
     (path.endsWith(".liquid") && only.has(path.replace(/\.liquid$/, ".css"))) ||
     (path.startsWith("locales/") && [...only].some((p) => p.startsWith("locales/")));
   const files = all.filter((file) => wanted(file.path));
-  if (!files.length) return;
+  const layouts = all.filter((file) => file.path.startsWith("templates/"));
+  const selectedLayouts = layouts.filter((file) => !only || only.has(file.path) || files.some((candidate) => candidate.path.startsWith("sections/")));
+  if (!files.length && !layouts.length) return;
   const selectedVersion = version || ids.versionId;
   console.log(`Uploading ${files.length} files to theme ${ids.themeId}, version ${selectedVersion}:\n` +
     files.map((file) => `  ${file.path} (${file.bytes.length} bytes)`).join("\n"));
@@ -178,6 +202,15 @@ export async function push(version?: string, yes = false, only?: Set<string>): P
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ locales: localeBundle(localeFiles) }),
     });
+  }
+  if (selectedLayouts.length) {
+    const layout: Record<string, unknown> = {};
+    // The server replaces all layouts at once, so always send every local layout file, not only the changed one.
+    for (const file of layouts) {
+      try { layout[file.path.endsWith("index.json") ? "index" : "product"] = JSON.parse(file.bytes.toString("utf8")); }
+      catch { throw new Error(`${file.path} is not valid JSON`); }
+    }
+    await api.request(`${base}/layout`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ layout }) });
   }
   console.log(`Uploaded ${files.length} files.`);
 }
@@ -245,6 +278,11 @@ export async function pull(version?: string, force = false): Promise<void> {
   const selectedVersion = version || ids.versionId;
   const base = versionPath(ids.themeId, selectedVersion);
   const root = process.cwd();
+  const layouts = await api.request(`${base}/layout`);
+  if (layouts.layout?.index || layouts.layout?.product) await mkdir(join(root, "templates"), { recursive: true });
+  for (const name of ["index", "product"]) {
+    if (layouts.layout?.[name]) await writePulledFile(root, `templates/${name}.json`, `${JSON.stringify(layouts.layout[name], null, 2)}\n`, force);
+  }
   const response = await api.request(`${base}/sections`);
   for (const section of response.sections || []) {
     const path = `sections/${section.handle}.liquid`;
@@ -370,11 +408,7 @@ export async function dev(store?: string): Promise<void> {
     if (!name) {
       return;
     }
-    try {
-      safeRelative(String(name));
-    } catch {
-      return;
-    }
+    try { safeRelative(String(name)); } catch { return; }
     changed.add(String(name).split("\\").join("/"));
     clearTimeout(timer);
     timer = setTimeout(() => {

@@ -66,6 +66,9 @@ The CLI tells you about a new version at most once a day; it never updates itsel
 - `mycatalog theme dev [--store ID]` — push once, print the store preview URL, then push on file changes.
 - `mycatalog theme preview --store ID` — print a preview URL for a store you own.
 - `mycatalog theme check` — run local folder, JSON, markup, CSS animation, and size checks.
+- Project layouts live in `templates/index.json` and `templates/product.json`; push and dev upload them after sections.
+
+Project files may include `templates/index.json` and `templates/product.json`; upload them with `theme push` or `theme dev` after their referenced section files.
 - `mycatalog --help`, `mycatalog theme --help`, `mycatalog --version` — show usage or version.
 
 Set `themeId`, `versionId`, and optionally `storeId` in the project's `mycatalog.json`. All three are IDs, never names or slugs: get `themeId`/`versionId` from `mycatalog theme list` and `storeId` from `mycatalog whoami` (a store slug like `my-store` returns "Not found"). The file contains identifiers

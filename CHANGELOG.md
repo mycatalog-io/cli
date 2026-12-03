@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.5
+
+- Page layouts: `templates/index.json` (home) and `templates/product.json` (product page) are uploaded by `theme push`/`theme dev`, downloaded by `theme pull`, and validated by `theme check`.
+- `theme init` adds an example home layout.
+
 ## 0.1.4
 
 - `theme preview` "Not found" now explains the fix: `storeId` must be a store ID from `mycatalog whoami` (not a slug), and theme/version IDs must come from `mycatalog theme list`.

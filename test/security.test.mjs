@@ -52,10 +52,13 @@ test("path validation rejects traversal, absolute, drive, backslash, NUL, hidden
     "../x", "/etc/passwd", "C:/x", "\\\\server\\file", "sections\\x.liquid", "sections/a\0.liquid",
     "sections/.env", "sections/.secret.json", "other/a.liquid", "sections/a.txt", "sections/a/b.liquid",
     "assets/file.js", "assets/file.svg",
+    "templates/other.json", "templates/index.txt",
   ]) {
     assert.throws(() => safeRelative(path));
   }
   assert.equal(safeRelative("sections/good.liquid"), "sections/good.liquid");
+  assert.equal(safeRelative("templates/index.json"), "templates/index.json");
+  assert.equal(safeRelative("templates/product.json"), "templates/product.json");
 });
 
 test("pull target rejects symlink parents and stays in the project root", async () => {
@@ -76,6 +79,7 @@ test("pull target rejects symlink parents and stays in the project root", async 
 test("upload byte limits are enforced before requests", () => {
   assert.throws(() => validateUpload("sections/a.liquid", 256 * 1024 + 1));
   assert.throws(() => validateUpload("assets/a.png", 2 * 1024 * 1024 + 1));
+  assert.throws(() => validateUpload("templates/index.json", 64 * 1024 + 1));
 });
 
 test("ignore rules handle comments, simple patterns, directory patterns, and ordered negation", () => {
@@ -138,6 +142,92 @@ test("theme check rejects invalid JSON, unsafe markup, unprefixed keyframes, and
   } finally {
     process.chdir(previous);
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("theme check validates local layouts", async () => {
+  const root = await mkdtemp(join(tmpdir(), "mc-layout-check-"));
+  const cwd = process.cwd();
+  try {
+    await mkdir(join(root, "sections")); await mkdir(join(root, "templates"));
+    await writeFile(join(root, "sections/hero.liquid"), '<section></section>\n{% schema %}{"name":"Hero","settings":[]}\n{% endschema %}');
+    await writeFile(join(root, "templates/index.json"), JSON.stringify({ sections: [{ type: "hero" }] }));
+    process.chdir(root);
+    const { check } = await import("../dist/commands/theme/index.js");
+    await check();
+    for (const [layout, expected] of [
+      [{ sections: [{ type: "missing" }] }, /unknown section handle/],
+      [{ sections: [{ type: "hero", extra: true }] }, /invalid keys/],
+      [{ sections: Array.from({ length: 26 }, () => ({ type: "hero" })) }, /at most 25/],
+    ]) {
+      await writeFile(join(root, "templates/index.json"), JSON.stringify(layout));
+      await assert.rejects(check(), expected);
+    }
+    await writeFile(join(root, "templates/product.json"), JSON.stringify({ sections: [{ type: "hero" }, { type: "@main" }] }));
+    await assert.rejects(check(), /@main must be first/);
+  } finally { process.chdir(cwd); await rm(root, { recursive: true, force: true }); }
+});
+
+test("theme push uploads layouts after section files", async () => {
+  const calls = [];
+  const mock = await server(async (request, response) => {
+    calls.push({ url: request.url, method: request.method, body: request.method === "PUT" ? await body(request) : null });
+    json(response, 200, {});
+  });
+  const root = await mkdtemp(join(tmpdir(), "mc-layout-push-"));
+  const cwd = process.cwd();
+  const configRoot = await mkdtemp(join(tmpdir(), "mc-layout-store-"));
+  const previous = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = configRoot;
+  try {
+    const store = await import("../dist/core/store.js");
+    await store.saveTokens({ ...tokens, api_url: mock.url });
+    await mkdir(join(root, "sections")); await mkdir(join(root, "templates"));
+    await writeFile(join(root, "mycatalog.json"), JSON.stringify({ themeId: "t1", versionId: "v1" }));
+    await writeFile(join(root, "sections/hero.liquid"), '{% schema %}{"name":"Hero","settings":[]}{% endschema %}');
+    await writeFile(join(root, "templates/index.json"), JSON.stringify({ sections: [{ type: "hero" }] }));
+    process.chdir(root);
+    const { push } = await import("../dist/commands/theme/index.js");
+    const log = console.log; console.log = () => {};
+    try { await push(undefined, true); } finally { console.log = log; }
+    assert.ok(calls.findIndex((call) => call.url.includes("/sections/hero")) < calls.findIndex((call) => call.url.endsWith("/layout")));
+    assert.deepEqual(calls.find((call) => call.url.endsWith("/layout")).body, { layout: { index: { sections: [{ type: "hero" }] } } });
+    // theme dev re-sends only changed files; the server replaces all layouts, so product.json must still be sent.
+    await writeFile(join(root, "templates/product.json"), JSON.stringify({ sections: [{ type: "@main" }] }));
+    calls.length = 0;
+    console.log = () => {};
+    try { await push(undefined, true, new Set(["templates/index.json"])); } finally { console.log = log; }
+    assert.deepEqual(calls.find((call) => call.url.endsWith("/layout")).body, { layout: { index: { sections: [{ type: "hero" }] }, product: { sections: [{ type: "@main" }] } } });
+  } finally {
+    process.chdir(cwd); if (previous === undefined) delete process.env.XDG_CONFIG_HOME; else process.env.XDG_CONFIG_HOME = previous;
+    await rm(root, { recursive: true, force: true }); await rm(configRoot, { recursive: true, force: true }); await mock.close();
+  }
+});
+
+test("theme pull writes layouts and protects local edits", async () => {
+  const mock = await server(async (request, response) => {
+    if (request.url.endsWith("/layout")) return json(response, 200, { layout: { index: { sections: [{ type: "hero" }] }, product: { sections: [{ type: "@main" }] } } });
+    if (request.url.endsWith("/sections")) return json(response, 200, { sections: [] });
+    if (request.url.endsWith("/snippets")) return json(response, 200, { snippets: [] });
+    if (request.url.endsWith("/assets")) return json(response, 200, { assets: [] });
+    json(response, 200, {});
+  });
+  const root = await mkdtemp(join(tmpdir(), "mc-layout-pull-"));
+  const cwd = process.cwd(); const configRoot = await mkdtemp(join(tmpdir(), "mc-layout-pull-store-"));
+  const previous = process.env.XDG_CONFIG_HOME; process.env.XDG_CONFIG_HOME = configRoot;
+  try {
+    await (await import("../dist/core/store.js")).saveTokens({ ...tokens, api_url: mock.url });
+    await writeFile(join(root, "mycatalog.json"), JSON.stringify({ themeId: "t1", versionId: "v1" }));
+    process.chdir(root);
+    const { pull } = await import("../dist/commands/theme/index.js");
+    await pull();
+    assert.match(await (await import("node:fs/promises")).readFile(join(root, "templates/index.json"), "utf8"), /\n  "sections"/);
+    await writeFile(join(root, "templates/index.json"), "local edit");
+    await assert.rejects(pull(), /Refusing to overwrite changed/);
+    await pull(undefined, true);
+  } finally {
+    process.chdir(cwd); if (previous === undefined) delete process.env.XDG_CONFIG_HOME; else process.env.XDG_CONFIG_HOME = previous;
+    await rm(root, { recursive: true, force: true }); await rm(configRoot, { recursive: true, force: true }); await mock.close();
   }
 });
 

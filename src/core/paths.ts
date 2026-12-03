@@ -1,13 +1,14 @@
 import { lstat, realpath } from "node:fs/promises";
 import { extname, join, resolve, sep } from "node:path";
 
-export const DIRS = ["sections", "snippets", "locales", "assets"] as const;
+export const DIRS = ["sections", "snippets", "locales", "assets", "templates"] as const;
 
 const allowed: Record<string, string[]> = {
   sections: [".liquid", ".css", ".json"],
   snippets: [".liquid"],
   locales: [".json"],
   assets: [".css", ".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif", ".woff", ".woff2", ".ttf", ".otf", ".eot"],
+  templates: [".json"],
 };
 
 export const limits: Record<string, number> = {
@@ -15,6 +16,7 @@ export const limits: Record<string, number> = {
   snippets: 64 * 1024,
   locales: 256 * 1024,
   assets: 2 * 1024 * 1024,
+  templates: 64 * 1024,
 };
 
 /** Restrict local theme paths to supported, non-hidden files directly in allowed folders. */
@@ -30,8 +32,9 @@ export function safeRelative(path: string): string {
   if (parts.some((part) => !part || part === "." || part === ".." || part.startsWith("."))) {
     throw new Error("Unsafe path");
   }
-  if (!DIRS.includes(parts[0] as (typeof DIRS)[number]) || parts.length !== 2) {
-    throw new Error("Path must be directly under sections/, snippets/, locales/, or assets/");
+  if (!DIRS.includes(parts[0] as (typeof DIRS)[number]) || parts.length !== 2 ||
+      (parts[0] === "templates" && !["index.json", "product.json"].includes(parts[1]))) {
+    throw new Error("Path must be a supported file directly under sections/, snippets/, locales/, assets/, or templates/");
   }
 
   const extension = extname(parts[1]).toLowerCase();
