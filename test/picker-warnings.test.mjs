@@ -79,3 +79,11 @@ test('theme check warns for section and block picker values in templates and sti
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('cart page contract warnings identify required hooks without affecting other sections', async () => {
+  const { cartPageWarnings } = await import('../dist/core/validate.js');
+  assert.equal(cartPageWarnings('rail', '<div></div>').length, 0);
+  assert.equal(cartPageWarnings('cart', '<div></div>').length, 4);
+  assert.ok(cartPageWarnings('cart', '<div data-mc-cart-items></div>').some((warning) => warning.includes('template[data-mc-cart-item]')));
+  assert.deepEqual(cartPageWarnings('cart', `<section data-mc-behavior="cart-page"><div data-mc-cart-items></div><template data-mc-cart-item><article></article></template><a data-mc-cart-checkout></a></section>`), []);
+});

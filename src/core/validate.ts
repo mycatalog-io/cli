@@ -169,3 +169,14 @@ export function validateLocales(bundle: unknown): string | null {
   }
   return null;
 }
+
+export function cartPageWarnings(handle: string, template: string): string[] {
+  if (handle !== 'cart') return [];
+  const required: [string, RegExp][] = [
+    ['data-mc-behavior="cart-page"', /\bdata-mc-behavior\s*=\s*["']cart-page["']/i],
+    ['data-mc-cart-items', /\bdata-mc-cart-items(?=[\s=>])/i],
+    ['template[data-mc-cart-item]', /<template\b[^>]*\bdata-mc-cart-item(?=[\s=>])/i],
+    ['data-mc-cart-checkout', /\bdata-mc-cart-checkout(?=[\s=>])/i],
+  ];
+  return required.filter(([, pattern]) => !pattern.test(template)).map(([hook]) => `Cart page is missing ${hook}`);
+}

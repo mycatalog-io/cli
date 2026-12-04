@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.11
+
+- Support the reserved cart page template, audited cart hooks, and local contract warnings.
+- `theme pull` works in a fresh folder (creates `snippets/`, `locales/`, `assets/` as needed).
+
 ## 0.1.10
 
 - Create draft versions with `theme version` and submit them with `theme submit`.

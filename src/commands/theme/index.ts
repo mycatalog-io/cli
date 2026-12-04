@@ -7,7 +7,7 @@ import { Api } from "../../core/api.js";
 import { loadConfig, saveConfig } from "../../core/config.js";
 import { assertSafeTarget, DIRS, ignored, safeRelative, validateUpload } from "../../core/paths.js";
 import { clean, print } from "../../core/output.js";
-import { templatePickerWarnings, pickerWarnings, validateLocales, validateSectionSchema } from "../../core/validate.js";
+import { cartPageWarnings, templatePickerWarnings, pickerWarnings, validateLocales, validateSectionSchema } from "../../core/validate.js";
 
 const API = "/api/developer/themes";
 const FORBIDDEN = /<(?:script|form|input)\b|\bon\w+\s*=|\bstyle\s*=/i;
@@ -62,6 +62,53 @@ export async function init(directory = "."): Promise<void> {
     `<section><h2>{{ section.settings.heading }}</h2></section>\n{% schema %}\n` +
       `{"name":"Example","settings":[{"id":"heading","type":"text","label":"Heading","default":"Hello"}]}\n{% endschema %}\n`,
   );
+  await writeFile(join(root, "sections/cart.liquid"), `<section data-mc-behavior="cart-page" aria-label="Shopping cart">
+  <h1>{{ section.settings.heading }}</h1>
+  <a data-mc-cart-continue href="{{ routes.products_url }}">Continue shopping</a>
+  <div data-mc-cart-loading role="status">Loading cart…</div>
+  <p data-mc-cart-empty hidden>Your cart is empty.</p>
+  <div data-mc-cart-content hidden>
+    <p><span data-mc-cart-count></span> items</p>
+    <button type="button" data-mc-cart-clear>Clear cart</button>
+    <div data-mc-cart-items></div>
+    <dl>
+      <dt>Subtotal</dt><dd data-mc-cart-subtotal></dd>
+      <dt>Savings</dt><dd data-mc-cart-savings></dd>
+      <dt>Tax</dt><dd data-mc-cart-tax></dd>
+      <dt>Included tax</dt><dd data-mc-cart-inclusive-tax></dd>
+      <dt>Local delivery</dt><dd data-mc-cart-delivery-fee></dd>
+      <dt>Total</dt><dd data-mc-cart-total></dd>
+    </dl>
+    <p data-mc-cart-shipping-note>Shipping and final prices calculated at checkout.</p>
+    <div data-mc-cart-coupon>
+      <span data-mc-cart-coupon-input></span>
+      <button type="button" data-mc-cart-coupon-apply>Apply coupon</button>
+      <button type="button" data-mc-cart-coupon-remove hidden>Remove coupon</button>
+      <span data-mc-cart-coupon-code></span><span data-mc-cart-coupon-discount></span>
+    </div>
+    <p data-mc-cart-minimum-message hidden>Add <span data-mc-cart-remaining></span> more. Minimum: <span data-mc-cart-minimum></span>.</p>
+    <a data-mc-cart-checkout aria-disabled="true">Checkout</a>
+    <div data-mc-cart-help hidden></div>
+  </div>
+  <template data-mc-cart-item>
+    <article>
+      <a data-mc-cart-link><img data-mc-cart-image alt=""></a>
+      <a data-mc-cart-link><span data-mc-cart-title></span></a>
+      <p data-mc-cart-sku></p><p data-mc-cart-variant></p>
+      <p data-mc-cart-delivery></p><div data-mc-cart-fields></div><p data-mc-cart-options></p>
+      <del data-mc-cart-compare-at></del><span data-mc-cart-price></span>
+      <button type="button" data-mc-cart-dec aria-label="Decrease quantity">−</button>
+      <span data-mc-cart-quantity></span>
+      <button type="button" data-mc-cart-inc aria-label="Increase quantity">+</button>
+      <button type="button" data-mc-cart-remove>Remove</button>
+    </article>
+  </template>
+  <p data-mc-cart-status role="status" aria-live="polite"></p>
+</section>
+{% schema %}
+{"name":"Cart page","settings":[{"id":"heading","type":"text","label":"Heading","default":"Your cart"}]}
+{% endschema %}
+`);
   await writeFile(join(root, "templates/index.json"), '{\n  "sections": [\n    { "type": "example", "settings": { "heading": "Hello" } }\n  ]\n}\n');
   await writeFile(join(root, "locales/en.default.json"), '{"general":{"hello":"Hello"}}\n');
   await writeFile(join(root, "mycatalog.json"), '{\n  "themeId": "",\n  "versionId": "",\n  "storeId": ""\n}\n');
@@ -115,7 +162,7 @@ export async function check(): Promise<void> {
           const { schema } = sectionPayload(sectionFile, files);
           for (const warning of templatePickerWarnings(schema, section)) console.warn(`Warning: ${file.path}: sections[${index}].${warning}`);
         }
-        const reserved = ["header", "footer", "product", "collection", "cart-drawer"];
+        const reserved = ["header", "footer", "product", "collection", "catalog", "search", "collections", "categories", "catalogs", "cart-drawer", "cart"];
         if (section.type === "@main" && file.path === "templates/product.json") {
           if (index !== 0) throw new Error("@main must be first");
         } else if (["@reviews", "@related"].includes(section.type) && file.path === "templates/product.json") {
@@ -129,6 +176,7 @@ export async function check(): Promise<void> {
   for (const file of files.filter((candidate) => candidate.path.startsWith("sections/") && candidate.path.endsWith(".liquid"))) {
     try {
       const { schema } = sectionPayload(file, files);
+      for (const warning of cartPageWarnings(file.path.slice(9, -7), file.bytes.toString("utf8"))) console.warn(`Warning: ${file.path}: ${warning}`);
       const error = validateSectionSchema(schema);
       if (error) errors.push(`${file.path}: ${error}`);
       else for (const warning of pickerWarnings(schema)) console.warn(`Warning: ${file.path}: ${warning}`);
@@ -302,6 +350,7 @@ export async function pull(version?: string, force = false): Promise<void> {
   for (const section of response.sections || []) {
     const path = `sections/${section.handle}.liquid`;
     const target = await assertSafeTarget(root, path);
+    await mkdir(join(root, "sections"), { recursive: true });
     const data = await api.request(`${base}/sections/${encodeURIComponent(section.handle)}`);
     const stored = data.section;
     let content = stored?.template || "";
@@ -337,6 +386,8 @@ export async function pull(version?: string, force = false): Promise<void> {
 }
 
 async function writePulledFile(root: string, path: string, contents: string | Buffer, force: boolean): Promise<void> {
+  // The top folder is always one of ours (sections/, snippets/, ...); create it so pulls into a fresh folder work.
+  await mkdir(join(root, path.split("/")[0]), { recursive: true });
   const target = await assertSafeTarget(root, path);
   try {
     const local = await readFile(target);

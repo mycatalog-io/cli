@@ -186,6 +186,7 @@ test("theme push uploads layouts after section files", async () => {
     await store.saveTokens({ ...tokens, api_url: mock.url });
     await mkdir(join(root, "sections")); await mkdir(join(root, "templates"));
     await writeFile(join(root, "mycatalog.json"), JSON.stringify({ themeId: "t1", versionId: "v1" }));
+    await writeFile(join(root, "sections/cart.liquid"), '<section data-mc-behavior="cart-page"><div data-mc-cart-items></div><template data-mc-cart-item><article></article></template><a data-mc-cart-checkout></a></section>{% schema %}{"name":"Cart","settings":[]}{% endschema %}');
     await writeFile(join(root, "sections/hero.liquid"), '{% schema %}{"name":"Hero","settings":[]}{% endschema %}');
     await writeFile(join(root, "templates/index.json"), JSON.stringify({ sections: [{ type: "hero" }] }));
     await mkdir(join(root, "snippets")); await writeFile(join(root, "snippets/card.liquid"), "{{ product.title }}");
@@ -193,6 +194,7 @@ test("theme push uploads layouts after section files", async () => {
     const { push } = await import("../dist/commands/theme/index.js");
     const log = console.log; console.log = () => {};
     try { await push(undefined, true); } finally { console.log = log; }
+    assert.ok(calls.some((call) => call.url.includes("/sections/cart")));
     assert.ok(calls.findIndex((call) => call.url.includes("/sections/hero")) < calls.findIndex((call) => call.url.endsWith("/layout")));
     assert.deepEqual(calls.find((call) => call.url.endsWith("/layout")).body, { layout: { index: { sections: [{ type: "hero" }] } } });
     // Regression: push once uploaded only sections/, so themes lost their snippets.
@@ -212,8 +214,10 @@ test("theme push uploads layouts after section files", async () => {
 test("theme pull writes layouts and protects local edits", async () => {
   const mock = await server(async (request, response) => {
     if (request.url.endsWith("/layout")) return json(response, 200, { layout: { index: { sections: [{ type: "hero" }] }, product: { sections: [{ type: "@main" }] } } });
-    if (request.url.endsWith("/sections")) return json(response, 200, { sections: [] });
-    if (request.url.endsWith("/snippets")) return json(response, 200, { snippets: [] });
+    if (request.url.endsWith("/sections/cart")) return json(response, 200, { section: { template: '<section data-mc-behavior="cart-page"></section>', schema: { name: "Cart", settings: [] }, css: "" } });
+    if (request.url.endsWith("/sections")) return json(response, 200, { sections: [{ handle: "cart" }] });
+    if (request.url.includes("/snippets?name=price")) return json(response, 200, { source: "{{ price }}" });
+    if (request.url.endsWith("/snippets")) return json(response, 200, { snippets: [{ name: "price" }] });
     if (request.url.endsWith("/assets")) return json(response, 200, { assets: [] });
     json(response, 200, {});
   });
@@ -226,6 +230,8 @@ test("theme pull writes layouts and protects local edits", async () => {
     process.chdir(root);
     const { pull } = await import("../dist/commands/theme/index.js");
     await pull();
+    assert.match(await readFile(join(root, "sections/cart.liquid"), "utf8"), /cart-page/);
+    assert.equal(await readFile(join(root, "snippets/price.liquid"), "utf8"), "{{ price }}"); // fresh folder: snippets/ is created
     assert.match(await (await import("node:fs/promises")).readFile(join(root, "templates/index.json"), "utf8"), /\n  "sections"/);
     await writeFile(join(root, "templates/index.json"), "local edit");
     await assert.rejects(pull(), /Refusing to overwrite changed/);
@@ -526,4 +532,15 @@ test("version and submit use manifest IDs, overrides, and preserve the manifest 
     await rm(root, { recursive: true, force: true });
     await mock.close();
   }
+});
+
+test('theme init includes a valid reserved cart starter and check rejects it in home layouts', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'mc-cart-init-')); const cwd = process.cwd();
+  try {
+    const { init, check } = await import('../dist/commands/theme/index.js');
+    await init(root); process.chdir(root); await check();
+    assert.match(await readFile(join(root, 'sections/cart.liquid'), 'utf8'), /data-mc-cart-checkout/);
+    await writeFile(join(root, 'templates/index.json'), JSON.stringify({ sections: [{ type: 'cart' }] }));
+    await assert.rejects(check(), /unknown section handle cart/);
+  } finally { process.chdir(cwd); await rm(root, { recursive: true, force: true }); }
 });
