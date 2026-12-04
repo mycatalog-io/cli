@@ -6,7 +6,7 @@ import * as theme from "./commands/theme/index.js";
 import { print, redact } from "./core/output.js";
 import { checkForUpdate } from "./core/update.js";
 
-const VERSION = "0.1.9";
+const VERSION = "0.1.10";
 
 const HELP = `mycatalog <command>
 
@@ -16,6 +16,8 @@ Commands:
   whoami
   theme init [directory]
   theme list
+  theme version <x.y.z> [--from VERSION_ID]
+  theme submit [--version ID] [--changelog TEXT]
   theme push [--version ID] [--yes]
   theme pull [--version ID] [--force]
   theme dev [--store ID]
@@ -29,6 +31,8 @@ const THEME_HELP = `mycatalog theme <command>
 Commands:
   init [directory]
   list
+  version <x.y.z> [--from VERSION_ID]
+  submit [--version ID] [--changelog TEXT]
   push [--version ID] [--yes]
   pull [--version ID] [--force]
   dev [--store ID]
@@ -45,7 +49,7 @@ async function main(): Promise<void> {
     console.log(HELP);
     return;
   }
-  if (args.includes("--version")) {
+  if (args[0] === "--version") {
     console.log(VERSION);
     return;
   }
@@ -61,6 +65,8 @@ async function main(): Promise<void> {
       yes: { type: "boolean" },
       force: { type: "boolean" },
       version: { type: "string" },
+      from: { type: "string" },
+      changelog: { type: "string" },
       store: { type: "string" },
       json: { type: "boolean" },
       verbose: { type: "boolean" },
@@ -86,6 +92,14 @@ async function main(): Promise<void> {
     return;
   }
   if (command === "theme") {
+    if (subcommand === "version") {
+      await theme.version(rest[0], typeof values.from === "string" ? values.from : undefined);
+      return;
+    }
+    if (subcommand === "submit") {
+      await theme.submit(typeof values.version === "string" ? values.version : undefined, typeof values.changelog === "string" ? values.changelog : undefined);
+      return;
+    }
     if (subcommand === "init") {
       await theme.init(rest[0]);
       return;

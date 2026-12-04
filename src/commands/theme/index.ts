@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 import { Api } from "../../core/api.js";
-import { loadConfig } from "../../core/config.js";
+import { loadConfig, saveConfig } from "../../core/config.js";
 import { assertSafeTarget, DIRS, ignored, safeRelative, validateUpload } from "../../core/paths.js";
 import { clean, print } from "../../core/output.js";
 import { templatePickerWarnings, pickerWarnings, validateLocales, validateSectionSchema } from "../../core/validate.js";
@@ -435,4 +435,28 @@ export async function dev(store?: string): Promise<void> {
     }, 400);
   });
   console.log("Watching theme files. Press Ctrl+C to stop.");
+}
+
+/** Copy a version into a draft and point subsequent uploads at it. */
+export async function version(value: string, from?: string): Promise<void> {
+  if (!/^\d+\.\d+\.\d+$/.test(value ?? "")) throw new Error("Use a version like 1.0.0");
+  const config = await loadConfig();
+  const ids = requireIds({ ...config, versionId: from || config.versionId });
+  const result = await (await Api.fromStore()).request(`${versionPath(ids.themeId, ids.versionId)}/duplicate`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ version: value }),
+  });
+  if (typeof result.id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(result.id)) throw new Error("Version response did not include a valid ID");
+  console.log(`Created version ${clean(value)}: ${clean(result.id)}`);
+  await saveConfig({ ...config, versionId: result.id });
+  if (result.assetCopyFailed?.length) console.warn(`Asset copies failed: ${clean(result.assetCopyFailed.join(", "))}. Upload these assets before submitting.`);
+}
+
+/** Submit an editable version of an approved theme for review. */
+export async function submit(version?: string, changelog?: string): Promise<void> {
+  if (changelog !== undefined && changelog.length > 500) throw new Error("Changelog must be at most 500 characters");
+  const ids = requireIds({ ...await loadConfig(), ...(version ? { versionId: version } : {}) });
+  await (await Api.fromStore()).request(`${versionPath(ids.themeId, ids.versionId)}/submit`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ changelog }),
+  });
+  console.log(`Submitted version ${clean(ids.versionId)} for review.`);
 }

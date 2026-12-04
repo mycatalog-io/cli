@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.10
+
+- Create draft versions with `theme version` and submit them with `theme submit`.
+- Keep the project version ID in sync after creating a draft.
+
 ## 0.1.9
 
 - `theme check` warns when a `text`/`textarea` setting looks like a product, collection or category ID (e.g. `product_id`, a label with "ID"); use the `product`, `collection` or `category` picker instead.

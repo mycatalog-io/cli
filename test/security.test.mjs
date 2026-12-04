@@ -2,7 +2,7 @@ import { mkdtempSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtemp, mkdir, symlink, chmod, writeFile, rm, stat, realpath } from "node:fs/promises";
+import { mkdtemp, mkdir, symlink, chmod, writeFile, readFile, rm, stat, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { safeRelative, assertSafeTarget, validateUpload, ignored } from "../dist/core/paths.js";
@@ -469,4 +469,61 @@ test("theme-wide settings file is allowed; other config files and types are not"
   assert.equal(safeRelative("config/settings_schema.json"), "config/settings_schema.json");
   assert.throws(() => safeRelative("config/settings.liquid"));
   assert.throws(() => validateUpload("config/settings_schema.json", 64 * 1024 + 1));
+});
+
+test("version and submit use manifest IDs, overrides, and preserve the manifest on API errors", async () => {
+  const calls = [];
+  let fail = false;
+  const mock = await server(async (request, response) => {
+    calls.push({ url: request.url, method: request.method, body: await body(request) });
+    json(response, fail ? 409 : 200, fail ? { error: "Version already exists" } : request.url.endsWith("/duplicate") ? { id: "new-draft" } : { success: true, state: "in_review" });
+  });
+  const root = await mkdtemp(join(tmpdir(), "mc-version-"));
+  const cwd = process.cwd();
+  const log = console.log;
+  try {
+    await (await import("../dist/core/store.js")).saveTokens({ ...tokens, api_url: mock.url });
+    await writeFile(join(root, "mycatalog.json"), JSON.stringify({ themeId: "theme", versionId: "old", storeId: "store" }));
+    process.chdir(root);
+    console.log = () => {};
+    const { version, submit, push } = await import("../dist/commands/theme/index.js");
+    await version("1.0.1");
+    const manifest = () => readFile(join(root, "mycatalog.json"), "utf8").then(JSON.parse);
+    assert.deepEqual(await manifest(), { themeId: "theme", versionId: "new-draft", storeId: "store" });
+    assert.deepEqual(calls[0], { url: "/api/developer/themes/theme/versions/old/duplicate", method: "POST", body: { version: "1.0.1" } });
+    await mkdir(join(root, "snippets"));
+    await writeFile(join(root, "snippets/card.liquid"), "Hello");
+    await push(undefined, true);
+    assert.equal(calls.at(-1).url, "/api/developer/themes/theme/versions/new-draft/snippets");
+    await submit(undefined, "New layout");
+    assert.deepEqual(calls.at(-1), { url: "/api/developer/themes/theme/versions/new-draft/submit", method: "POST", body: { changelog: "New layout" } });
+    await version("1.0.2", "source-override");
+    assert.equal(calls.at(-1).url, "/api/developer/themes/theme/versions/source-override/duplicate");
+    await submit("submit-override");
+    assert.equal(calls.at(-1).url, "/api/developer/themes/theme/versions/submit-override/submit");
+    assert.deepEqual(calls.at(-1).body, {});
+    const { execFile } = await import("node:child_process");
+    const { promisify } = await import("node:util");
+    const bin = new URL("../dist/bin.js", import.meta.url).pathname;
+    const run = (...args) => promisify(execFile)(process.execPath, [bin, ...args, "--json"]);
+    await run("theme", "submit", "--version", "cli-override", "--changelog", "CLI update");
+    assert.deepEqual(calls.at(-1), { url: "/api/developer/themes/theme/versions/cli-override/submit", method: "POST", body: { changelog: "CLI update" } });
+    await run("theme", "version", "1.0.4", "--from", "cli-source");
+    assert.equal(calls.at(-1).url, "/api/developer/themes/theme/versions/cli-source/duplicate");
+    assert.match((await run("theme", "--help")).stdout, /submit.*--version/);
+    const before = await manifest();
+    fail = true;
+    await assert.rejects(version("1.0.3"), /Version already exists/);
+    await assert.rejects(submit(), /Version already exists/);
+    assert.deepEqual(await manifest(), before);
+    const count = calls.length;
+    await assert.rejects(version("invalid"), /version like/);
+    await assert.rejects(submit(undefined, "x".repeat(501)), /500/);
+    assert.equal(calls.length, count);
+  } finally {
+    console.log = log;
+    process.chdir(cwd);
+    await rm(root, { recursive: true, force: true });
+    await mock.close();
+  }
 });
