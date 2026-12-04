@@ -33,7 +33,7 @@
     "test": "npm run build && node --test"
   },
   "devDependencies": {
-    "@types/node": "20.19.33",
+    "@types/node": "26.6.11",
     "typescript": "5.9.3"
   }
 }
