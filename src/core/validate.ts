@@ -1,3 +1,41 @@
+/** Warn about catalog picks in portable layout files. */
+export function templatePickerWarnings(schema: unknown, content: unknown): string[] {
+  if (!isObj(schema) || !Array.isArray(schema.settings) || !isObj(content)) return [];
+  const check = (fields: unknown[], values: unknown, path: string): string[] => {
+    if (!isObj(values)) return [];
+    return fields.flatMap((field) => {
+      if (!isObj(field) || !['product', 'product_list', 'collection', 'collection_list', 'category'].includes(String(field.type))) return [];
+      const value = values[String(field.id)];
+      if (!(Array.isArray(value) ? value.length : value)) return [];
+      return [`${path}.${field.id}: these ids belong to your store and will be removed on install; leave picks empty and let merchants choose.`];
+    });
+  };
+  return [
+    ...check(schema.settings, content.settings, 'settings'),
+    ...(Array.isArray(content.blocks) ? content.blocks : []).flatMap((block: unknown, i: number) => {
+      if (!isObj(block)) return [];
+      const type = (Array.isArray(schema.blocks) ? schema.blocks : []).find((type: unknown) => isObj(type) && type.type === block.type);
+      return isObj(type) && Array.isArray(type.settings) ? check(type.settings, block.settings, `blocks[${i}].settings`) : [];
+    }),
+  ];
+}
+
+/** Advisory only: catalog references should use merchant pickers. */
+export function pickerWarnings(schema: unknown): string[] {
+  if (!isObj(schema) || !Array.isArray(schema.settings)) return [];
+  const fields = [
+    ...schema.settings.map((field: unknown, i: number) => ({ field, path: `settings[${i}]` })),
+    ...(Array.isArray(schema.blocks) ? schema.blocks : []).flatMap((block: unknown, i: number) => isObj(block) && Array.isArray(block.settings) ? block.settings.map((field: unknown, j: number) => ({ field, path: `blocks[${i}].settings[${j}]` })) : []),
+  ];
+  return fields.flatMap(({ field, path }) => {
+    if (!isObj(field) || (field.type !== "text" && field.type !== "textarea")) return [];
+    const hint = `${field.id} ${field.label}`;
+    const kind = /(?:^|[^a-z])(product|collection|category)(?:[^a-z]|$)/i.exec(hint)?.[1]?.toLowerCase();
+    if (!/(?:^|[_\s-])id(?=$|[^a-z0-9])/i.test(hint) && !(kind && /(?:^|[_\s-])handle(?=$|[^a-z0-9])/i.test(hint))) return [];
+    return [`${path} (${field.id}): use the ${kind ?? "product, collection or category"} picker type instead of a ${field.type} field for catalog IDs or handles.`];
+  });
+}
+
 const MAX_SETTINGS = 40;
 const MAX_SCHEMA_BYTES = 32 * 1024;
 const ID_RE = /^[a-z][a-z0-9_]{0,39}$/;

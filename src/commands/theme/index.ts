@@ -7,7 +7,7 @@ import { Api } from "../../core/api.js";
 import { loadConfig } from "../../core/config.js";
 import { assertSafeTarget, DIRS, ignored, safeRelative, validateUpload } from "../../core/paths.js";
 import { clean, print } from "../../core/output.js";
-import { validateLocales, validateSectionSchema } from "../../core/validate.js";
+import { templatePickerWarnings, pickerWarnings, validateLocales, validateSectionSchema } from "../../core/validate.js";
 
 const API = "/api/developer/themes";
 const FORBIDDEN = /<(?:script|form|input)\b|\bon\w+\s*=|\bstyle\s*=/i;
@@ -110,6 +110,11 @@ export async function check(): Promise<void> {
         if (!section || typeof section !== "object" || Array.isArray(section) || Object.keys(section).some((key) => !["type", "settings", "blocks", "width"].includes(key))) throw new Error(`sections[${index}] has invalid keys`);
         if (section.width !== undefined && section.width !== "full" && section.width !== "container") throw new Error(`sections[${index}].width must be "full" or "container"`);
         if (section.blocks !== undefined && (!Array.isArray(section.blocks) || section.blocks.some((block: any) => !block || typeof block.id !== "string" || !block.id))) throw new Error(`sections[${index}].blocks: every block needs a string id`);
+        const sectionFile = files.find((candidate) => candidate.path === `sections/${section.type}.liquid`);
+        if (sectionFile) {
+          const { schema } = sectionPayload(sectionFile, files);
+          for (const warning of templatePickerWarnings(schema, section)) console.warn(`Warning: ${file.path}: sections[${index}].${warning}`);
+        }
         const reserved = ["header", "footer", "product", "collection", "cart-drawer"];
         if (section.type === "@main" && file.path === "templates/product.json") {
           if (index !== 0) throw new Error("@main must be first");
@@ -126,6 +131,7 @@ export async function check(): Promise<void> {
       const { schema } = sectionPayload(file, files);
       const error = validateSectionSchema(schema);
       if (error) errors.push(`${file.path}: ${error}`);
+      else for (const warning of pickerWarnings(schema)) console.warn(`Warning: ${file.path}: ${warning}`);
     } catch (error) {
       errors.push(`${file.path}: ${error instanceof Error ? error.message : "invalid schema"}`);
     }
