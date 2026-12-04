@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.9
+
+- `theme check` warns when a `text`/`textarea` setting looks like a product, collection or category ID (e.g. `product_id`, a label with "ID"); use the `product`, `collection` or `category` picker instead.
+- `theme check` warns when `templates/*.json` stores product, collection or category picks; those IDs belong to your store and are removed on install, so leave picks empty.
+
 ## 0.1.8
 
 - `theme push` uploads `config/settings_schema.json` (theme-wide settings, including the notification `toast_*` settings). Other files in `config/` are refused.
