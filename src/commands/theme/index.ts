@@ -1,3 +1,4 @@
+import { pluginLayoutError } from "../../core/plugin-layout.js";
 import { constants } from "node:fs";
 import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -153,7 +154,15 @@ export async function check(): Promise<void> {
       const layout = JSON.parse(file.bytes.toString("utf8"));
       if (!layout || typeof layout !== "object" || Array.isArray(layout) || Object.keys(layout).some((key) => key !== "sections") || !Array.isArray(layout.sections)) throw new Error("must be an object containing only sections");
       if (layout.sections.length > 25) throw new Error("at most 25 sections are allowed");
+      if (Buffer.byteLength(JSON.stringify(layout), 'utf8') > 64 * 1024) throw new Error("layout exceeds 64 KB");
+      if (layout.sections.filter((section: any) => section?.type === '@plugin').length > 10) throw new Error("at most 10 plugin entries per layout");
+      if (file.path === 'templates/product.json' && (layout.sections.filter((section: any) => section?.type === '@main').length !== 1 || layout.sections.find((section: any) => section?.type !== '@plugin')?.type !== '@main')) throw new Error("Product layout must start with @main exactly once (plugins may precede it)");
       layout.sections.forEach((section: any, index: number) => {
+        if (section?.type === '@plugin') {
+          const error = pluginLayoutError(section);
+          if (error) throw new Error(`sections[${index}]: ${error}`);
+          return;
+        }
         if (!section || typeof section !== "object" || Array.isArray(section) || Object.keys(section).some((key) => !["type", "settings", "blocks", "width"].includes(key))) throw new Error(`sections[${index}] has invalid keys`);
         if (section.width !== undefined && section.width !== "full" && section.width !== "container") throw new Error(`sections[${index}].width must be "full" or "container"`);
         if (section.blocks !== undefined && (!Array.isArray(section.blocks) || section.blocks.some((block: any) => !block || typeof block.id !== "string" || !block.id))) throw new Error(`sections[${index}].blocks: every block needs a string id`);
@@ -164,7 +173,7 @@ export async function check(): Promise<void> {
         }
         const reserved = ["header", "footer", "product", "collection", "catalog", "search", "collections", "categories", "catalogs", "cart-drawer", "cart"];
         if (section.type === "@main" && file.path === "templates/product.json") {
-          if (index !== 0) throw new Error("@main must be first");
+          if (Object.keys(section).some(key => key !== "type")) throw new Error("@main only accepts type");
         } else if (["@reviews", "@related"].includes(section.type) && file.path === "templates/product.json") {
           if (section.settings !== undefined || section.blocks !== undefined || section.width !== undefined) throw new Error(`${section.type} cannot have settings, blocks or width`);
         } else if (typeof section.type !== "string" || section.type.startsWith("@") || reserved.includes(section.type) || !sectionHandles.has(section.type)) {

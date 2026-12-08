@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.12
+
+- Accept portable `@plugin` entries in home and product layouts; validate names, settings, identifier restrictions and the ten-entry limit.
+- Check product layouts contain exactly one `@main`, allowing plugin entries before it.
+
 ## 0.1.11
 
 - Support the reserved cart page template, audited cart hooks, and local contract warnings.

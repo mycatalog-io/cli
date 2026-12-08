@@ -166,7 +166,7 @@ test("theme check validates local layouts", async () => {
       await assert.rejects(check(), expected);
     }
     await writeFile(join(root, "templates/product.json"), JSON.stringify({ sections: [{ type: "hero" }, { type: "@main" }] }));
-    await assert.rejects(check(), /@main must be first/);
+    await assert.rejects(check(), /@main exactly once/);
   } finally { process.chdir(cwd); await rm(root, { recursive: true, force: true }); }
 });
 
