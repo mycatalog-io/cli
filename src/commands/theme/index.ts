@@ -7,6 +7,7 @@ import { stdin, stdout } from "node:process";
 import { Api } from "../../core/api.js";
 import { loadConfig, saveConfig } from "../../core/config.js";
 import { assertSafeTarget, DIRS, ignored, safeRelative, validateUpload } from "../../core/paths.js";
+import { listingBody, missingForReview, readListingFolder, STARTER_LISTING } from "../../core/listing.js";
 import { clean, print } from "../../core/output.js";
 import { cartPageWarnings, templatePickerWarnings, pickerWarnings, validateLocales, validateSectionSchema } from "../../core/validate.js";
 
@@ -112,6 +113,8 @@ export async function init(directory = "."): Promise<void> {
 `);
   await writeFile(join(root, "templates/index.json"), '{\n  "sections": [\n    { "type": "example", "settings": { "heading": "Hello" } }\n  ]\n}\n');
   await writeFile(join(root, "locales/en.default.json"), '{"general":{"hello":"Hello"}}\n');
+  await mkdir(join(root, "listing"), { recursive: true });
+  await writeFile(join(root, "listing/listing.json"), STARTER_LISTING);
   await writeFile(join(root, "mycatalog.json"), '{\n  "themeId": "",\n  "versionId": "",\n  "storeId": ""\n}\n');
   await writeFile(join(root, ".mycatalogignore"), "# files not uploaded\n");
   console.log(`Initialized theme in ${clean(root)}`);
@@ -205,6 +208,9 @@ export async function check(): Promise<void> {
   if (errors.length) {
     throw new Error(errors.join("\n"));
   }
+  const { errors: listingProblems, images } = await readListingFolder("listing");
+  const listingNote = listingProblems.length ? listingProblems : images.length ? [] : ["no banner image (listing/banner.png)"];
+  for (const note of listingNote) console.warn(`Listing warning: ${clean(note)}`);
   console.log("Theme checks passed.");
 }
 
@@ -511,11 +517,50 @@ export async function version(value: string, from?: string): Promise<void> {
   if (result.assetCopyFailed?.length) console.warn(`Asset copies failed: ${clean(result.assetCopyFailed.join(", "))}. Upload these assets before submitting.`);
 }
 
-/** Submit an editable version of an approved theme for review. */
+/** Upload listing text and images from ./listing; images are replaced, never duplicated. */
+export async function listing(dryRun = false): Promise<void> {
+  const { listing: data, images, errors } = await readListingFolder("listing");
+  if (errors.length || !data) throw new Error(errors.map(clean).join("\n"));
+  const { themeId } = await loadConfig();
+  if (!themeId) throw new Error("Set themeId in mycatalog.json");
+  const base = `${API}/${encodeURIComponent(themeId)}`;
+  if (dryRun) {
+    console.log(`Dry run: would save the listing text and replace images with ${images.length} file(s): ${images.map((i) => clean(i.name)).join(", ") || "none"}`);
+    return;
+  }
+  const api = await Api.fromStore();
+  await api.request(base, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(listingBody(data)) });
+  console.log("Saved listing text.");
+  if (!images.length) return console.log("No images in listing/, existing images left as they are.");
+  const old: string[] = (await api.request(base)).screenshotUrls ?? [];
+  const remove = (urls: string[]) => urls.reduce((p, url) => p.then(() => api.request(`${base}/screenshots?url=${encodeURIComponent(url)}`, { method: "DELETE" })), Promise.resolve());
+  // Make room first only when the new set would not fit next to the old one.
+  if (old.length + images.length > 8) await remove(old);
+  const form = new FormData();
+  for (const image of images) form.append("files", new Blob([new Uint8Array(image.bytes)], { type: image.type }), image.name);
+  await api.request(`${base}/screenshots`, { method: "POST", body: form });
+  if (old.length + images.length <= 8) await remove(old);
+  console.log(`Uploaded ${images.length} image(s); the first is the marketplace cover.`);
+}
+
+/** Send a first publish request for an unapproved theme, or submit a version of an approved one. */
 export async function submit(version?: string, changelog?: string): Promise<void> {
   if (changelog !== undefined && changelog.length > 500) throw new Error("Changelog must be at most 500 characters");
-  const ids = requireIds({ ...await loadConfig(), ...(version ? { versionId: version } : {}) });
-  await (await Api.fromStore()).request(`${versionPath(ids.themeId, ids.versionId)}/submit`, {
+  const config = await loadConfig();
+  if (!config.themeId) throw new Error("Set themeId in mycatalog.json");
+  const api = await Api.fromStore();
+  const base = `${API}/${encodeURIComponent(config.themeId)}`;
+  const current = await api.request(base);
+  if (current.status !== "APPROVED") {
+    if (current.status !== "DRAFT" && current.status !== "REJECTED") throw new Error(`A theme in ${clean(current.status)} cannot be submitted`);
+    const missing = missingForReview(current);
+    if (missing.length) throw new Error(`Listing is incomplete. Missing:\n- ${missing.join("\n- ")}\nRun mycatalog theme listing first.`);
+    await api.request(`${base}/status`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ status: "REVIEW" }) });
+    console.log("Submitted the theme for its first marketplace review.");
+    return;
+  }
+  const ids = requireIds({ ...config, ...(version ? { versionId: version } : {}) });
+  await api.request(`${versionPath(ids.themeId, ids.versionId)}/submit`, {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ changelog }),
   });
   console.log(`Submitted version ${clean(ids.versionId)} for review.`);

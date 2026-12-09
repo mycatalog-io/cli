@@ -6,7 +6,7 @@ import * as theme from "./commands/theme/index.js";
 import { print, redact } from "./core/output.js";
 import { checkForUpdate } from "./core/update.js";
 
-const VERSION = "0.1.12";
+const VERSION = "0.1.13";
 
 const HELP = `mycatalog <command>
 
@@ -17,6 +17,7 @@ Commands:
   theme init [directory]
   theme list
   theme version <x.y.z> [--from VERSION_ID]
+  theme listing [--dry-run]
   theme submit [--version ID] [--changelog TEXT]
   theme push [--version ID] [--yes]
   theme pull [--version ID] [--force]
@@ -32,6 +33,7 @@ Commands:
   init [directory]
   list
   version <x.y.z> [--from VERSION_ID]
+  listing [--dry-run]
   submit [--version ID] [--changelog TEXT]
   push [--version ID] [--yes]
   pull [--version ID] [--force]
@@ -63,6 +65,7 @@ async function main(): Promise<void> {
       "insecure-localhost": { type: "boolean" },
       open: { type: "boolean" },
       yes: { type: "boolean" },
+      "dry-run": { type: "boolean" },
       force: { type: "boolean" },
       version: { type: "string" },
       from: { type: "string" },
@@ -94,6 +97,10 @@ async function main(): Promise<void> {
   if (command === "theme") {
     if (subcommand === "version") {
       await theme.version(rest[0], typeof values.from === "string" ? values.from : undefined);
+      return;
+    }
+    if (subcommand === "listing") {
+      await theme.listing(values["dry-run"] === true);
       return;
     }
     if (subcommand === "submit") {

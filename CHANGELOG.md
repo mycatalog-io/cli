@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.13
+
+- Add `theme listing` (with `--dry-run`): saves `listing/listing.json` and replaces the banner and screenshots, validated locally with the marketplace rules.
+- `theme submit` sends the first marketplace review request for unapproved themes after listing completeness checks; approved themes still submit a version.
+- `theme init` adds a starter `listing/listing.json`; `theme check` warns about an incomplete listing.
+- Fix: empty `versionId`/`storeId` written by `theme init` no longer fail every command.
+- Listing images must be regular files up to 10 MB; links and oversized files are refused before reading.
+
 ## 0.1.12
 
 - Accept portable `@plugin` entries in home and product layouts; validate names, settings, identifier restrictions and the ten-entry limit.

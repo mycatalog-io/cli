@@ -28,7 +28,7 @@ export async function loadConfig(root = process.cwd()): Promise<ProjectConfig> {
   const input = raw as Record<string, unknown>;
   const config: ProjectConfig = {};
   for (const key of ["themeId", "versionId", "storeId"] as const) {
-    if (input[key] !== undefined) {
+    if (input[key] !== undefined && input[key] !== "") {
       if (!validId(input[key])) {
         throw new Error(`Invalid ${key} in mycatalog.json`);
       }

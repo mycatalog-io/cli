@@ -69,6 +69,8 @@ test('theme check warns for section and block picker values in templates and sti
     console.warn = (message) => warnings.push(message);
     console.log = () => {};
     await check();
+    assert.ok(warnings.some((w) => /^Listing warning/.test(w)), 'incomplete listing warns');
+    warnings.splice(0, warnings.length, ...warnings.filter((w) => !/^Listing warning/.test(w)));
     assert.equal(warnings.length, 2);
     assert.match(warnings[0], /templates\/index.json: sections\[0\].settings.items: these ids belong to your store/);
     assert.match(warnings[1], /blocks\[0\].settings.buy/);

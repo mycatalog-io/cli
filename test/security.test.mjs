@@ -482,7 +482,7 @@ test("version and submit use manifest IDs, overrides, and preserve the manifest 
   let fail = false;
   const mock = await server(async (request, response) => {
     calls.push({ url: request.url, method: request.method, body: await body(request) });
-    json(response, fail ? 409 : 200, fail ? { error: "Version already exists" } : request.url.endsWith("/duplicate") ? { id: "new-draft" } : { success: true, state: "in_review" });
+    json(response, fail ? 409 : 200, fail ? { error: "Version already exists" } : request.method === "GET" ? { status: "APPROVED" } : request.url.endsWith("/duplicate") ? { id: "new-draft" } : { success: true, state: "in_review" });
   });
   const root = await mkdtemp(join(tmpdir(), "mc-version-"));
   const cwd = process.cwd();
