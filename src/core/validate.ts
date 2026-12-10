@@ -170,6 +170,13 @@ export function validateLocales(bundle: unknown): string | null {
   return null;
 }
 
+/** Without the slot, products that need platform buy controls silently use the built-in product page. */
+export function productBuyBoxWarnings(handle: string, template: string): string[] {
+  return handle === "product" && !/\bdata-mc-buy-box(?=[\s=>])/i.test(template)
+    ? ["no <div data-mc-buy-box></div>: products with a minimum or step quantity, bulk discounts, line-item fields or local delivery will use the built-in product page"]
+    : [];
+}
+
 export function cartPageWarnings(handle: string, template: string): string[] {
   if (handle !== 'cart') return [];
   const required: [string, RegExp][] = [

@@ -182,3 +182,20 @@ test("theme create: makes theme + 1.0.0 draft, saves both ids; a failed draft re
     await assert.rejects(create("Other"), /already points at a theme/);
   } finally { console.log = log; process.chdir(cwd); srv.close(); await rm(root, { recursive: true, force: true }); }
 });
+
+test("buy-box: init's product starter has the slot; check warns when a product template lacks it", async () => {
+  const { init, check } = await import("../dist/commands/theme/index.js");
+  const { readFile } = await import("node:fs/promises");
+  const root = await mkdtemp(join(tmpdir(), "mc-buybox-"));
+  const cwd = process.cwd(); const log = console.log; const warn = console.warn; const warnings = [];
+  console.log = () => {}; console.warn = (m) => warnings.push(String(m));
+  try {
+    await init(root); process.chdir(root);
+    assert.match(await readFile(join(root, "sections/product.liquid"), "utf8"), /data-mc-buy-box/);
+    await check();
+    assert.ok(!warnings.some((w) => w.includes("data-mc-buy-box")));
+    await writeFile(join(root, "sections/product.liquid"), '<h1>{{ product.title }}</h1>{% schema %}{"name":"Product","settings":[]}{% endschema %}');
+    await check();
+    assert.ok(warnings.some((w) => w.startsWith("Warning: sections/product.liquid:") && w.includes("data-mc-buy-box")));
+  } finally { console.log = log; console.warn = warn; process.chdir(cwd); await rm(root, { recursive: true, force: true }); }
+});

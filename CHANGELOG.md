@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.16
+
+- `theme check` warns when `sections/product.liquid` has no `<div data-mc-buy-box></div>` (products with minimum or step quantities, bulk discounts, line-item fields or local delivery would use the built-in page).
+- `theme push` prints warnings returned by the server for each section.
+- `theme init` adds a starter `sections/product.liquid` that includes the buy-box slot.
+
 ## 0.1.15
 
 - `theme push` uploads a section's default motion from `sections/<handle>.motion.json` (for example `{ "preset": "fade-up" }`); `theme pull` writes it back and `theme check` validates it. A changed motion file re-uploads only its section.

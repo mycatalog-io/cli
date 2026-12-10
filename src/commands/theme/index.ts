@@ -9,7 +9,7 @@ import { loadConfig, saveConfig } from "../../core/config.js";
 import { assertSafeTarget, DIRS, ignored, safeRelative, validateUpload } from "../../core/paths.js";
 import { listingBody, missingForReview, readListingFolder, STARTER_LISTING } from "../../core/listing.js";
 import { clean, print } from "../../core/output.js";
-import { cartPageWarnings, templatePickerWarnings, pickerWarnings, validateLocales, validateSectionSchema } from "../../core/validate.js";
+import { cartPageWarnings, productBuyBoxWarnings, templatePickerWarnings, pickerWarnings, validateLocales, validateSectionSchema } from "../../core/validate.js";
 
 const API = "/api/developer/themes";
 const FORBIDDEN = /<(?:script|form|input)\b|\bon\w+\s*=|\bstyle\s*=/i;
@@ -111,6 +111,18 @@ export async function init(directory = "."): Promise<void> {
 {"name":"Cart page","settings":[{"id":"heading","type":"text","label":"Heading","default":"Your cart"}]}
 {% endschema %}
 `);
+  // Reserved product template; data-mc-buy-box keeps quantity rules, bulk discounts and line-item fields working.
+  await writeFile(join(root, "sections/product.liquid"), `<section class="product">
+  {% if product.images.first %}<img src="{{ product.images.first.src }}" alt="{{ product.images.first.alt }}" width="{{ product.images.first.width }}" height="{{ product.images.first.height }}">{% endif %}
+  <h1>{{ product.title }}</h1>
+  {% if product.price %}<p><span data-mc-money="{{ product.price.amount }}">{{ product.price.amount | money: product.price.currency }}</span></p>{% endif %}
+  <div data-mc-buy-box></div>
+  <div>{{ product.description }}</div>
+</section>
+{% schema %}
+{"name":"Product page","settings":[]}
+{% endschema %}
+`);
   await writeFile(join(root, "templates/index.json"), '{\n  "sections": [\n    { "type": "example", "settings": { "heading": "Hello" } }\n  ]\n}\n');
   await writeFile(join(root, "locales/en.default.json"), '{"general":{"hello":"Hello"}}\n');
   await mkdir(join(root, "listing"), { recursive: true });
@@ -189,7 +201,7 @@ export async function check(): Promise<void> {
   for (const file of files.filter((candidate) => candidate.path.startsWith("sections/") && candidate.path.endsWith(".liquid"))) {
     try {
       const { schema } = sectionPayload(file, files);
-      for (const warning of cartPageWarnings(file.path.slice(9, -7), file.bytes.toString("utf8"))) console.warn(`Warning: ${file.path}: ${warning}`);
+      for (const warning of [...cartPageWarnings(file.path.slice(9, -7), file.bytes.toString("utf8")), ...productBuyBoxWarnings(file.path.slice(9, -7), file.bytes.toString("utf8"))]) console.warn(`Warning: ${file.path}: ${warning}`);
       const error = validateSectionSchema(schema);
       if (error) errors.push(`${file.path}: ${error}`);
       else for (const warning of pickerWarnings(schema)) console.warn(`Warning: ${file.path}: ${warning}`);
@@ -320,11 +332,12 @@ async function pushSection(api: Api, base: string, file: LocalFile, files: Local
   const { template, schema } = sectionPayload(file, files);
   const cssFile = files.find((candidate) => candidate.path === `sections/${name.replace(/\.liquid$/, ".css")}`);
   const motionFile = files.find((candidate) => candidate.path === `sections/${name.replace(/\.liquid$/, ".motion.json")}`);
-  await api.request(`${base}/sections/${encodeURIComponent(name.replace(/\.liquid$/, ""))}`, {
+  const saved = await api.request(`${base}/sections/${encodeURIComponent(name.replace(/\.liquid$/, ""))}`, {
     method: "PUT",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ template, schema, css: cssFile?.bytes.toString("utf8") ?? null, motion: motionFile ? JSON.parse(motionFile.bytes.toString("utf8")) : null }),
   });
+  for (const warning of Array.isArray(saved?.warnings) ? saved.warnings.slice(0, 10) : []) if (typeof warning === "string") console.warn(`Warning: ${file.path}: ${clean(warning)}`);
 }
 
 function sectionPayload(file: LocalFile, files: LocalFile[]): { template: string; schema: unknown } {
