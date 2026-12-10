@@ -146,3 +146,39 @@ test("readListingFolder rejects symlinked and oversized images without reading t
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("theme create: makes theme + 1.0.0 draft, saves both ids; a failed draft retries without a second theme", async () => {
+  const { createServer } = await import("node:http");
+  const calls = [];
+  let failDraft = true;
+  const srv = createServer((req, res) => {
+    let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => {
+      calls.push(`${req.method} ${req.url} ${b}`);
+      res.setHeader("content-type", "application/json");
+      if (req.url.endsWith("/versions") && failDraft) { res.statusCode = 500; return res.end(JSON.stringify({ error: "boom" })); }
+      res.statusCode = 201;
+      res.end(JSON.stringify(req.url.endsWith("/versions") ? { version: { id: "v1" } } : { theme: { id: "t1" } }));
+    });
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  const root = await mkdtemp(join(tmpdir(), "mc-create-"));
+  const cwd = process.cwd(); const log = console.log; console.log = () => {};
+  try {
+    const store = await import("../dist/core/store.js");
+    await store.saveTokens({ access_token: "mc_at_x", refresh_token: "mc_rt_x", expires_at: Date.now() + 3600_000, api_url: `http://127.0.0.1:${srv.address().port}` });
+    await writeFile(join(root, "mycatalog.json"), JSON.stringify({ themeId: "", versionId: "", storeId: "" }));
+    process.chdir(root);
+    const { create } = await import("../dist/commands/theme/index.js");
+    const { loadConfig } = await import("../dist/core/config.js");
+    await assert.rejects(create("x"), /2 to 60 characters/); assert.deepEqual(calls, []);
+    await assert.rejects(create("Atelier"));
+    assert.deepEqual(await loadConfig(), { themeId: "t1" });
+    failDraft = false;
+    await create();
+    assert.equal(calls.filter((c) => c.startsWith("POST /api/developer/themes ")).length, 1);
+    assert.match(calls[0], /"name":"Atelier".*"liquidDraft":true/);
+    assert.match(calls.at(-1), /^POST \/api\/developer\/themes\/t1\/versions .*"emptyLiquidDraft":true/);
+    assert.deepEqual(await loadConfig(), { themeId: "t1", versionId: "v1" });
+    await assert.rejects(create("Other"), /already points at a theme/);
+  } finally { console.log = log; process.chdir(cwd); srv.close(); await rm(root, { recursive: true, force: true }); }
+});

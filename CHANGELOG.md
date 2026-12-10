@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.14
+
+- Add `theme create <name>`: creates the theme and its 1.0.0 draft and saves both IDs in `mycatalog.json`, so a new theme no longer needs the developer portal. A failed draft can be retried without creating a second theme.
+- `theme push` and other commands now say how to get IDs when `mycatalog.json` has none.
+
 ## 0.1.13
 
 - Add `theme listing` (with `--dry-run`): saves `listing/listing.json` and replaces the banner and screenshots, validated locally with the marketplace rules.

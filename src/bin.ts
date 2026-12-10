@@ -6,7 +6,7 @@ import * as theme from "./commands/theme/index.js";
 import { print, redact } from "./core/output.js";
 import { checkForUpdate } from "./core/update.js";
 
-const VERSION = "0.1.13";
+const VERSION = "0.1.14";
 
 const HELP = `mycatalog <command>
 
@@ -15,6 +15,7 @@ Commands:
   logout
   whoami
   theme init [directory]
+  theme create <name>
   theme list
   theme version <x.y.z> [--from VERSION_ID]
   theme listing [--dry-run]
@@ -31,6 +32,7 @@ const THEME_HELP = `mycatalog theme <command>
 
 Commands:
   init [directory]
+  create <name>
   list
   version <x.y.z> [--from VERSION_ID]
   listing [--dry-run]
@@ -95,6 +97,10 @@ async function main(): Promise<void> {
     return;
   }
   if (command === "theme") {
+    if (subcommand === "create") {
+      await theme.create(rest.join(" "));
+      return;
+    }
     if (subcommand === "version") {
       await theme.version(rest[0], typeof values.from === "string" ? values.from : undefined);
       return;

@@ -44,7 +44,7 @@ async function projectFiles(root = process.cwd()): Promise<LocalFile[]> {
 
 function requireIds(config: Awaited<ReturnType<typeof loadConfig>>) {
   if (!config.themeId || !config.versionId) {
-    throw new Error("Set themeId and versionId in mycatalog.json");
+    throw new Error("Set themeId and versionId in mycatalog.json. Run `mycatalog theme create <name>` for a new theme, or `mycatalog theme list` to find the IDs of an existing one.");
   }
   return { themeId: config.themeId, versionId: config.versionId };
 }
@@ -501,6 +501,31 @@ export async function dev(store?: string): Promise<void> {
     }, 400);
   });
   console.log("Watching theme files. Press Ctrl+C to stop.");
+}
+
+const VALID_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
+/** Create a theme and its 1.0.0 draft, and save both IDs to mycatalog.json. */
+export async function create(name?: string): Promise<void> {
+  const config = await loadConfig();
+  if (config.themeId && config.versionId) throw new Error("mycatalog.json already points at a theme. Create a new folder with `mycatalog theme init` first.");
+  const api = await Api.fromStore();
+  let themeId = config.themeId;
+  if (!themeId) {
+    const title = name?.trim() ?? "";
+    if (title.length < 2 || title.length > 60) throw new Error("Give the theme a name of 2 to 60 characters: mycatalog theme create \"My theme\"");
+    const result = await api.request(API, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: title, category: "OTHER", description: "", liquidDraft: true }) });
+    themeId = result.theme?.id;
+    if (typeof themeId !== "string" || !VALID_ID.test(themeId)) throw new Error("Theme response did not include a valid ID");
+    // Saved before the draft so a failed draft request can be retried without a second theme.
+    await saveConfig({ ...config, themeId });
+    console.log(`Created theme ${clean(title)}: ${clean(themeId)}`);
+  }
+  const draft = await api.request(`${API}/${encodeURIComponent(themeId)}/versions`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ version: "1.0.0", emptyLiquidDraft: true }) });
+  const versionId = draft.version?.id;
+  if (typeof versionId !== "string" || !VALID_ID.test(versionId)) throw new Error("Version response did not include a valid ID");
+  await saveConfig({ ...config, themeId, versionId });
+  console.log(`Created draft 1.0.0: ${clean(versionId)}. Saved both IDs in mycatalog.json; run mycatalog theme push next.`);
 }
 
 /** Copy a version into a draft and point subsequent uploads at it. */
