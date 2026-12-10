@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.15
+
+- `theme push` uploads a section's default motion from `sections/<handle>.motion.json` (for example `{ "preset": "fade-up" }`); `theme pull` writes it back and `theme check` validates it. A changed motion file re-uploads only its section.
+
 ## 0.1.14
 
 - Add `theme create <name>`: creates the theme and its 1.0.0 draft and saves both IDs in `mycatalog.json`, so a new theme no longer needs the developer portal. A failed draft can be retried without creating a second theme.

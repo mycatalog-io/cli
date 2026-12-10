@@ -211,6 +211,43 @@ test("theme push uploads layouts after section files", async () => {
   }
 });
 
+test("theme push sends a section's motion file; a changed motion file re-uploads only its section", async () => {
+  const calls = [];
+  const mock = await server(async (request, response) => {
+    calls.push({ url: request.url, method: request.method, body: request.method === "PUT" ? await body(request) : null });
+    json(response, 200, {});
+  });
+  const root = await mkdtemp(join(tmpdir(), "mc-motion-push-"));
+  const cwd = process.cwd();
+  const configRoot = await mkdtemp(join(tmpdir(), "mc-motion-store-"));
+  const previous = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = configRoot;
+  try {
+    const store = await import("../dist/core/store.js");
+    await store.saveTokens({ ...tokens, api_url: mock.url });
+    await mkdir(join(root, "sections"));
+    await writeFile(join(root, "mycatalog.json"), JSON.stringify({ themeId: "t1", versionId: "v1" }));
+    await writeFile(join(root, "sections/hero.liquid"), '{% schema %}{"name":"Hero","settings":[]}{% endschema %}');
+    await writeFile(join(root, "sections/hero.motion.json"), '{ "preset": "fade-up" }');
+    await writeFile(join(root, "sections/plain.liquid"), '{% schema %}{"name":"Plain","settings":[]}{% endschema %}');
+    process.chdir(root);
+    const { push, check } = await import("../dist/commands/theme/index.js");
+    const log = console.log; console.log = () => {};
+    try { await push(undefined, true); } finally { console.log = log; }
+    assert.deepEqual(calls.find((call) => call.url.endsWith("/sections/hero")).body.motion, { preset: "fade-up" });
+    assert.equal(calls.find((call) => call.url.endsWith("/sections/plain")).body.motion, null);
+    calls.length = 0;
+    console.log = () => {};
+    try { await push(undefined, true, new Set(["sections/hero.motion.json"])); } finally { console.log = log; }
+    assert.deepEqual(calls.filter((call) => call.method === "PUT").map((call) => call.url.split("/").pop()), ["hero"]);
+    await writeFile(join(root, "sections/hero.motion.json"), '["fade-up"]');
+    await assert.rejects(check(), /motion must be an object/);
+  } finally {
+    process.chdir(cwd); if (previous === undefined) delete process.env.XDG_CONFIG_HOME; else process.env.XDG_CONFIG_HOME = previous;
+    await rm(root, { recursive: true, force: true }); await rm(configRoot, { recursive: true, force: true }); await mock.close();
+  }
+});
+
 test("theme pull writes layouts and protects local edits", async () => {
   const mock = await server(async (request, response) => {
     if (request.url.endsWith("/layout")) return json(response, 200, { layout: { index: { sections: [{ type: "hero" }] }, product: { sections: [{ type: "@main" }] } } });

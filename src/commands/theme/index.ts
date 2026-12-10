@@ -137,7 +137,8 @@ export async function check(): Promise<void> {
     const text = file.bytes.toString("utf8");
     if (file.path.endsWith(".json")) {
       try {
-        JSON.parse(text);
+        const parsed = JSON.parse(text);
+        if (file.path.endsWith(".motion.json") && (!parsed || typeof parsed !== "object" || Array.isArray(parsed))) errors.push(`${file.path}: motion must be an object, e.g. { "preset": "fade-up" }`);
       } catch {
         errors.push(`${file.path}: invalid JSON`);
       }
@@ -234,7 +235,7 @@ export async function push(version?: string, yes = false, only?: Set<string>): P
   // A changed section .css re-uploads its .liquid; any locale change re-sends all locales (one request).
   const wanted = (path: string) => !only || only.has(path) ||
     (path.startsWith("templates/") && [...only].some((p) => p.startsWith("templates/"))) ||
-    (path.endsWith(".liquid") && only.has(path.replace(/\.liquid$/, ".css"))) ||
+    (path.endsWith(".liquid") && (only.has(path.replace(/\.liquid$/, ".css")) || only.has(path.replace(/\.liquid$/, ".motion.json")))) ||
     (path.startsWith("locales/") && [...only].some((p) => p.startsWith("locales/")));
   const files = all.filter((file) => wanted(file.path));
   const layouts = all.filter((file) => file.path.startsWith("templates/"));
@@ -318,10 +319,11 @@ async function pushSection(api: Api, base: string, file: LocalFile, files: Local
   }
   const { template, schema } = sectionPayload(file, files);
   const cssFile = files.find((candidate) => candidate.path === `sections/${name.replace(/\.liquid$/, ".css")}`);
+  const motionFile = files.find((candidate) => candidate.path === `sections/${name.replace(/\.liquid$/, ".motion.json")}`);
   await api.request(`${base}/sections/${encodeURIComponent(name.replace(/\.liquid$/, ""))}`, {
     method: "PUT",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ template, schema, css: cssFile?.bytes.toString("utf8") ?? null }),
+    body: JSON.stringify({ template, schema, css: cssFile?.bytes.toString("utf8") ?? null, motion: motionFile ? JSON.parse(motionFile.bytes.toString("utf8")) : null }),
   });
 }
 
@@ -375,6 +377,9 @@ export async function pull(version?: string, force = false): Promise<void> {
     await writePulledFile(root, path, content, force);
     if (stored?.css) {
       await writePulledFile(root, `sections/${section.handle}.css`, stored.css, force);
+    }
+    if (stored?.motion) {
+      await writePulledFile(root, `sections/${section.handle}.motion.json`, `${JSON.stringify(stored.motion, null, 2)}\n`, force);
     }
   }
 
