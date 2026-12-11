@@ -265,7 +265,7 @@ export async function push(version?: string, yes = false, only?: Set<string>): P
     if (file.path.startsWith("sections/")) {
       await pushSection(api, base, file, files);
     } else if (file.path.startsWith("snippets/")) {
-      await api.request(`${base}/snippets`, {
+      const saved = await api.request(`${base}/snippets`, {
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -273,6 +273,7 @@ export async function push(version?: string, yes = false, only?: Set<string>): P
           source: file.bytes.toString("utf8"),
         }),
       });
+      printServerWarnings(file.path, saved);
     } else if (file.path.startsWith("assets/")) {
       const form = new FormData();
       form.set("file", new Blob([new Uint8Array(file.bytes)]), file.path.slice("assets/".length));
@@ -337,7 +338,13 @@ async function pushSection(api: Api, base: string, file: LocalFile, files: Local
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ template, schema, css: cssFile?.bytes.toString("utf8") ?? null, motion: motionFile ? JSON.parse(motionFile.bytes.toString("utf8")) : null }),
   });
-  for (const warning of Array.isArray(saved?.warnings) ? saved.warnings.slice(0, 10) : []) if (typeof warning === "string") console.warn(`Warning: ${file.path}: ${clean(warning)}`);
+  printServerWarnings(file.path, saved);
+}
+
+/** Prints up to 10 string warnings the server returned for a pushed file. */
+export function printServerWarnings(path: string, saved: unknown): void {
+  const warnings = (saved as { warnings?: unknown } | null)?.warnings;
+  for (const warning of Array.isArray(warnings) ? warnings.slice(0, 10) : []) if (typeof warning === "string") console.warn(`Warning: ${path}: ${clean(warning)}`);
 }
 
 function sectionPayload(file: LocalFile, files: LocalFile[]): { template: string; schema: unknown } {

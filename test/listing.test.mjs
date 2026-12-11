@@ -199,3 +199,16 @@ test("buy-box: init's product starter has the slot; check warns when a product t
     assert.ok(warnings.some((w) => w.startsWith("Warning: sections/product.liquid:") && w.includes("data-mc-buy-box")));
   } finally { console.log = log; console.warn = warn; process.chdir(cwd); await rm(root, { recursive: true, force: true }); }
 });
+
+test("push prints server warnings for any file (sections and snippets), at most 10, strings only", async () => {
+  const { printServerWarnings } = await import("../dist/commands/theme/index.js");
+  const warn = console.warn; const out = [];
+  console.warn = (m) => out.push(String(m));
+  try {
+    printServerWarnings("snippets/tb-card.liquid", { warnings: ["Buy box has option buttons but no variant markers", 5, null] });
+    printServerWarnings("snippets/x.liquid", { success: true });
+    printServerWarnings("snippets/y.liquid", { warnings: Array.from({ length: 15 }, (_, i) => `w${i}`) });
+  } finally { console.warn = warn; }
+  assert.equal(out[0], "Warning: snippets/tb-card.liquid: Buy box has option buttons but no variant markers");
+  assert.equal(out.length, 11);
+});

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.17
+
+- `theme push` prints warnings returned by the server for snippets too, for example a buy box with option buttons but no variant markers, or an Add button with `data-mc-buy-popup` inside a `data-mc-buy-choose` box.
+
 ## 0.1.16
 
 - `theme check` warns when `sections/product.liquid` has no `<div data-mc-buy-box></div>` (products with minimum or step quantities, bulk discounts, line-item fields or local delivery would use the built-in page).
