@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.18
+
+- Add plugin commands: `plugin init` (a starter with no dependencies, signed admin launch and webhooks, tests, Dockerfile), `plugin check`, `plugin create`, `plugin list`, `plugin push`, `plugin version`, `plugin dev` (installs the draft on your own store and prints admin and storefront links), `plugin listing` and `plugin submit`.
+- `login --for theme|plugin|both` sets what the login can manage. Without it, `login` asks; non-interactive runs default to theme. Plugin commands need a login with plugin access.
+- `whoami` shows the access your login has.
+- Theme commands are unchanged.
+
 ## 0.1.17
 
 - `theme push` prints warnings returned by the server for snippets too, for example a buy box with option buttons but no variant markers, or an Add button with `data-mc-buy-popup` inside a `data-mc-buy-choose` box.

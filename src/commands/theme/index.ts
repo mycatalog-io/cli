@@ -459,7 +459,7 @@ export function pickStore(stores: StoreChoice[], answer: string): string | undef
 }
 
 /** Ask which owned store to preview on; one store is chosen automatically. */
-async function selectStore(api: Api): Promise<string> {
+export async function selectStore(api: Api): Promise<string> {
   const me = await api.request("/api/cli/me");
   const stores: StoreChoice[] = Array.isArray(me.stores) ? me.stores.filter((s: any) => typeof s?.id === "string") : [];
   if (stores.length === 0) throw new Error("You don't own any stores. Create one in the dashboard, then try again.");

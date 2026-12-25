@@ -1,6 +1,6 @@
 # @mycatalog/cli
 
-`mycatalog` is a Node.js 22+ command line tool for developing MyCatalog themes.
+`mycatalog` is a Node.js 22+ command line tool for developing MyCatalog themes and plugins.
 
 ## Install
 
@@ -56,7 +56,7 @@ The CLI tells you about a new version at most once a day; it never updates itsel
 
 ## Commands
 
-- `mycatalog login [--api-url URL] [--insecure-localhost] [--open]` — authenticate with the device flow.
+- `mycatalog login [--for theme|plugin|both] [--api-url URL] [--insecure-localhost] [--open]` — authenticate with the device flow. `--for` sets what the login can manage; without it you are asked (non-interactive runs default to theme).
 - `mycatalog logout` — revoke the active token and remove local credentials.
 - `mycatalog whoami` — show the authenticated account.
 - `mycatalog theme init [directory]` — create folders, an example section, a locale, project config, and ignore file.
@@ -69,6 +69,7 @@ The CLI tells you about a new version at most once a day; it never updates itsel
 - Project layouts live in `templates/index.json` and `templates/product.json`; push and dev upload them after sections.
 
 Project files may include `templates/index.json` and `templates/product.json`; upload them with `theme push` or `theme dev` after their referenced section files.
+- `mycatalog plugin init|check|create|list|push|version|dev|listing|submit` — build a plugin (sign in with `login --for plugin`). See the Plugin CLI page in the developer docs; the app secret is generated in the developer portal, never by the CLI.
 - `mycatalog --help`, `mycatalog theme --help`, `mycatalog --version` — show usage or version.
 
 Set `themeId`, `versionId`, and optionally `storeId` in the project's `mycatalog.json`. All three are IDs, never names or slugs: get `themeId`/`versionId` from `mycatalog theme list` and `storeId` from `mycatalog whoami` (a store slug like `my-store` returns "Not found"). The file contains identifiers

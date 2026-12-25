@@ -3,15 +3,16 @@ import { parseArgs } from "node:util";
 import { login, logout } from "./core/auth.js";
 import { Api } from "./core/api.js";
 import * as theme from "./commands/theme/index.js";
+import * as plugin from "./commands/plugin/index.js";
 import { print, redact } from "./core/output.js";
 import { checkForUpdate } from "./core/update.js";
 
-const VERSION = "0.1.17";
+const VERSION = "0.1.18";
 
 const HELP = `mycatalog <command>
 
 Commands:
-  login [--api-url URL] [--insecure-localhost] [--open]
+  login [--for theme|plugin|both] [--api-url URL] [--insecure-localhost] [--open]
   logout
   whoami
   theme init [directory]
@@ -25,6 +26,15 @@ Commands:
   theme dev [--store ID]
   theme preview --store ID
   theme check
+  plugin init <directory>
+  plugin check [--production]
+  plugin create <name> --url URL
+  plugin list
+  plugin push --url URL [--yes]
+  plugin version <x.y.z> --url URL [--changelog TEXT]
+  plugin dev --url URL [--store ID] [--yes] [--confirm-price-write]
+  plugin listing [--dry-run]
+  plugin submit [--version ID]
 
 Global options: --help --version --json --verbose`;
 
@@ -43,10 +53,27 @@ Commands:
   preview --store ID
   check`;
 
+const PLUGIN_HELP = `mycatalog plugin <command>
+
+Commands:
+  init <directory>          create a secure starter plugin
+  check [--production]      validate manifest.json and the security baseline
+  create <name> --url URL   register the plugin from manifest.json (saves IDs in mycatalog.json)
+  list                      your plugins and versions
+  push --url URL [--yes]    save manifest.json to the draft version (--yes confirms removed scopes)
+  version <x.y.z> --url URL [--changelog TEXT]   start a new draft version
+  dev --url URL [--store ID] [--yes] [--confirm-price-write]   push, install the draft on your store, print preview links
+  listing [--dry-run]       upload listing/listing.json (only the fields in the file change)
+  submit [--version ID]     submit the draft for review`;
+
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   if (args[0] === "theme" && args.includes("--help")) {
     console.log(THEME_HELP);
+    return;
+  }
+  if (args[0] === "plugin" && args.includes("--help")) {
+    console.log(PLUGIN_HELP);
     return;
   }
   if (!args.length || args.includes("--help")) {
@@ -75,6 +102,10 @@ async function main(): Promise<void> {
       store: { type: "string" },
       json: { type: "boolean" },
       verbose: { type: "boolean" },
+      production: { type: "boolean" },
+      for: { type: "string" },
+      url: { type: "string" },
+      "confirm-price-write": { type: "boolean" },
     },
   });
   const [command, subcommand, ...rest] = positionals;
@@ -85,6 +116,7 @@ async function main(): Promise<void> {
       typeof values["api-url"] === "string" ? values["api-url"] : undefined,
       values["insecure-localhost"] === true,
       values.open === true,
+      typeof values.for === "string" ? values.for : undefined,
     );
     return;
   }
@@ -141,6 +173,24 @@ async function main(): Promise<void> {
       await theme.dev(typeof values.store === "string" ? values.store : undefined);
       return;
     }
+  }
+  if (command === "plugin") {
+    if (subcommand === "init") {
+      await plugin.init(rest[0]);
+      return;
+    }
+    if (subcommand === "check") {
+      await plugin.check(values.production === true, json);
+      return;
+    }
+    const str = (v: unknown) => (typeof v === "string" ? v : undefined);
+    if (subcommand === "create") return plugin.create(rest.join(" "), values.url);
+    if (subcommand === "list") return plugin.list(json);
+    if (subcommand === "push") return plugin.push(values.url, values.yes === true);
+    if (subcommand === "version") return plugin.version(rest[0], values.url, str(values.changelog));
+    if (subcommand === "dev") return plugin.dev(values.url, str(values.store), values.yes === true, json, values["confirm-price-write"] === true);
+    if (subcommand === "listing") return plugin.listing(values["dry-run"] === true);
+    if (subcommand === "submit") return plugin.submit(str(values.version));
   }
   throw new Error(`Unknown command: ${command || ""} ${subcommand || ""}`);
 }

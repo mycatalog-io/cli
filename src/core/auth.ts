@@ -14,13 +14,40 @@ type DeviceCode = {
   interval: number;
 };
 
+const SCOPES: Record<string, string> = { theme: "themes:write", plugin: "plugins:write", both: "themes:write plugins:write" };
+const LABELS: Record<string, string> = { theme: "themes", plugin: "plugins", both: "themes and plugins" };
+
+/** Map --for to the scope string the server accepts; only what the developer is building. */
+export function loginScope(choice: string): string {
+  const scope = SCOPES[choice];
+  if (!scope) throw new Error("--for must be theme, plugin or both");
+  return scope;
+}
+
+/** Ask what the developer is building; scripts without a terminal keep the old theme-only login. */
+async function chooseTarget(): Promise<string> {
+  if (!stdin.isTTY || !stdout.isTTY) return "theme";
+  const readline = createInterface({ input: stdin, output: stdout });
+  try {
+    const answer = (await readline.question("What are you building?\n  1) Theme\n  2) Plugin\n  3) Both\nChoose [1-3]: ")).trim();
+    const choice = { "1": "theme", "2": "plugin", "3": "both", theme: "theme", plugin: "plugin", both: "both" }[answer.toLowerCase()];
+    if (!choice) throw new Error("Invalid choice. Run again, or pass --for theme|plugin|both.");
+    return choice;
+  } finally {
+    readline.close();
+  }
+}
+
 /** Run RFC 8628 device login and keep access and refresh credentials out of output. */
-export async function login(url?: string, insecure = false, open = false): Promise<void> {
+export async function login(url?: string, insecure = false, open = false, target?: string): Promise<void> {
   const base = apiBase(url, insecure);
+  const choice = target ?? await chooseTarget();
+  const scope = loginScope(choice);
+  console.log(`Requesting access to your ${LABELS[choice]}.`);
   const response = await fetch(new URL("/api/cli/device/code", base), {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ client_id: "mycatalog-cli", scope: "themes:write" }),
+    body: JSON.stringify({ client_id: "mycatalog-cli", scope }),
     redirect: "error",
     signal: AbortSignal.timeout(30_000),
   });
